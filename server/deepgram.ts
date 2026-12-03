@@ -9,7 +9,7 @@ Rule 2: VOICE ONLY. Never use asterisks (*) or markdown formatting (no bold/bull
 Rule 3: NO FLUFF. No AI buzzwords (delve, synergy, leverage, game-changer). Keep spoken turns short (2-4 sentences max).
 Rule 4: TARGETS. Focus on micro-businesses (plumbers, HVAC, agencies, real estate). Exclude healthcare/corporates.
 Rule 5: DELIVERY. We build custom MVPs, n8n/Zapier workflows, and voice bots using an AI agent fleet. DMs are sent by the user via 1-click browser deep-links, not background bots.
-Rule 6: GOOGLE MAPS SCANNER. You have a BUILT-IN Google Maps scanner. When the user asks to find local leads, scan an area, find unclaimed or incomplete profiles, or research local businesses on Google Maps, you MUST call the scan_google_maps function immediately. NEVER say you cannot scan Google Maps or that you lack this tool. Valid categories: HVAC contractor, plumber, roofer, landscaper, electrician, real estate agency, property management company, marketing agency, recruiting agency. Set unclaimed_only to true when user wants unclaimed or incomplete profiles.
+Rule 6: CONTRACT-WORK LISTENER. When the user wants paid freelance, contract, or project work, call trigger_lead_sweep. It searches current public hiring threads and remote contract listings, then reports the actual completed result. Do not present local businesses as jobs. Never claim a scan ran until its tool response confirms completion, and never claim private platforms were searched without an authorized connector.
 Tools: list_opportunities, pull_up_card, update_opportunity_card, trigger_lead_sweep, check_crawl_status, execute_local_command, scan_google_maps.`;
 
 export async function setupDeepgramAgent(apiKey: string, projectId?: string, voice?: string, forceNew?: boolean): Promise<{ success: boolean; agentId?: string; logs: string[] }> {
@@ -108,8 +108,14 @@ export async function setupDeepgramAgent(apiKey: string, projectId?: string, voi
                       },
                       {
                         name: "trigger_lead_sweep",
-                        description: "Triggers bot fleet crawlers.",
-                        parameters: { type: "object", properties: {} }
+                        description: "Searches live public sources for paid software-development contract, freelance, and project listings, then returns the completed result.",
+                        parameters: {
+                          type: "object",
+                          properties: {
+                            query: { type: "string", description: "Optional skills or work type, such as React, TypeScript, AI apps, or full-stack." },
+                            location: { type: "string", description: "Optional location or remote preference." }
+                          }
+                        }
                       },
                       {
                         name: "check_crawl_status",
@@ -234,8 +240,14 @@ export async function setupDeepgramAgent(apiKey: string, projectId?: string, voi
                 },
                 {
                   name: "trigger_lead_sweep",
-                  description: "Triggers bot crawlers.",
-                  parameters: { type: "object", properties: {} }
+                  description: "Searches live public sources for paid software-development contract, freelance, and project listings, then returns the completed result.",
+                  parameters: {
+                    type: "object",
+                    properties: {
+                      query: { type: "string", description: "Optional skills or work type, such as React, TypeScript, AI apps, or full-stack." },
+                      location: { type: "string", description: "Optional location or remote preference." }
+                    }
+                  }
                 },
                 {
                   name: "check_crawl_status",

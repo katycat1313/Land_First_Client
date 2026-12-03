@@ -467,7 +467,7 @@ export default function OpportunityCardDetail({
                 }`}
                 id="tab-original-btn"
               >
-                💬 Live Post Preview
+                {opportunity.contractDetails ? "📄 Listing Details" : "💬 Live Post Preview"}
               </button>
               <button
                 onClick={() => setActiveLeftTab('dossier')}
@@ -480,7 +480,7 @@ export default function OpportunityCardDetail({
               >
                 📋 13-Point Pain Dossier
               </button>
-              <button
+              {!opportunity.contractDetails && <button
                 onClick={() => setActiveLeftTab('pricing')}
                 className={`pb-2 px-4 text-xs font-bold uppercase tracking-wider border-b-2 transition ${
                   activeLeftTab === 'pricing' 
@@ -490,7 +490,7 @@ export default function OpportunityCardDetail({
                 id="tab-pricing-btn"
               >
                 💰 Solutions & Pricing
-              </button>
+              </button>}
             </div>
 
             {activeLeftTab === 'original' ? (
@@ -506,16 +506,24 @@ export default function OpportunityCardDetail({
                           opportunity.sourcePlatform.includes("Hacker News") ? "bg-amber-500/10 text-amber-500" :
                           "bg-sky-500/10 text-sky-400"
                         }`}>
-                          {opportunity.sourcePlatform.includes("Reddit") ? "reddit / community" : "hn / discussion"}
+                          {opportunity.contractDetails ? opportunity.sourcePlatform : opportunity.sourcePlatform.includes("Reddit") ? "reddit / community" : "hn / discussion"}
                         </span>
-                        <span className="text-slate-500 font-mono text-[11px]">Posted by</span>
-                        <span className="text-slate-300 font-mono font-bold text-[11px]">u/{opportunity.author}</span>
+                        <span className="text-slate-500 font-mono text-[11px]">{opportunity.contractDetails ? "Company" : "Posted by"}</span>
+                        <span className="text-slate-300 font-mono font-bold text-[11px]">{opportunity.contractDetails ? opportunity.author : `u/${opportunity.author}`}</span>
                       </div>
-                      <span className="text-[10px] text-emerald-400 font-mono flex items-center gap-1">
+                      {!opportunity.contractDetails && <span className="text-[10px] text-emerald-400 font-mono flex items-center gap-1">
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
                         100% Authentic Signal
-                      </span>
+                      </span>}
                     </div>
+
+                    {opportunity.contractDetails && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                        <div className="rounded bg-slate-950 p-3"><span className="text-slate-500">Type</span><div className="text-slate-200 mt-1">{opportunity.contractDetails.employmentType}</div></div>
+                        <div className="rounded bg-slate-950 p-3"><span className="text-slate-500">Location</span><div className="text-slate-200 mt-1">{opportunity.contractDetails.location}</div></div>
+                        <div className="rounded bg-slate-950 p-3"><span className="text-slate-500">Compensation</span><div className="text-slate-200 mt-1">{opportunity.contractDetails.compensation}</div></div>
+                      </div>
+                    )}
 
                     <div className="space-y-3">
                       <h3 className="text-md font-semibold text-white tracking-tight">
@@ -542,20 +550,20 @@ export default function OpportunityCardDetail({
                       </button>
 
                       <a
-                        href={opportunity.sourceUrl}
+                        href={opportunity.contractDetails?.applicationUrl || opportunity.sourceUrl}
                         target="_blank"
                         rel="noreferrer"
                         referrerPolicy="no-referrer"
                         className="text-xs text-sky-400 hover:text-sky-300 flex items-center gap-1 font-semibold transition"
                       >
-                        <span>Inspect Live Discussion</span>
+                        <span>{opportunity.contractDetails ? "View listing / apply" : "Inspect Live Discussion"}</span>
                         <ExternalLink size={13} />
                       </a>
                     </div>
                   </div>
 
                   {/* 100% Authenticity and Safe Linking Guarantee Box */}
-                  <div className="p-5 rounded-xl border border-slate-800 bg-slate-900/30 space-y-3">
+                  {!opportunity.contractDetails && <div className="p-5 rounded-xl border border-slate-800 bg-slate-900/30 space-y-3">
                     <h4 className="text-xs font-bold tracking-wider font-mono text-slate-300 uppercase">
                       Platform Authenticity Shield
                     </h4>
@@ -565,7 +573,7 @@ export default function OpportunityCardDetail({
                     <p className="text-xs text-slate-400 leading-relaxed">
                       To inspect secondary comments, view real-time upvotes, or reply directly to this poster, click <a href={opportunity.sourceUrl} target="_blank" rel="noreferrer" className="text-sky-400 hover:underline font-semibold">Inspect Live Discussion</a>. This opens the original, secure target thread in a browser tab using your native platform sessions.
                     </p>
-                  </div>
+                  </div>}
 
                 </div>
               </div>

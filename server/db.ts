@@ -268,6 +268,14 @@ export const defaultBotConfig = {
   minAlertScore: 75,
   platforms: [
     {
+      platformId: "hn",
+      platformName: "Hacker News",
+      isEnabled: true,
+      scanFrequencyMinutes: 60,
+      strategy: "scout",
+      targets: []
+    },
+    {
       platformId: "reddit",
       platformName: "Reddit",
       isEnabled: true,
@@ -303,8 +311,7 @@ export const defaultBotConfig = {
         { id: "rss-1", name: "ContractorTalk Trade Forums", urlOrPath: "https://news.google.com/rss/search?q=site:contractortalk.com+estimating+OR+spreadsheet+OR+software+when:14d&hl=en-US&gl=US&ceid=US:en", isEnabled: true },
         { id: "rss-2", name: "BiggerPockets Property Management", urlOrPath: "https://news.google.com/rss/search?q=site:biggerpockets.com/forums+landlord+OR+tenant+manual+OR+software+when:14d&hl=en-US&gl=US&ceid=US:en", isEnabled: true },
         { id: "rss-3", name: "Shopify & Retail E-commerce", urlOrPath: "https://news.google.com/rss/search?q=site:community.shopify.com+workflow+OR+inventory+OR+shipping+when:14d&hl=en-US&gl=US&ceid=US:en", isEnabled: true },
-        { id: "rss-4", name: "Upwork Paying Automation Projects", urlOrPath: "https://news.google.com/rss/search?q=site:upwork.com/freelance-jobs/+\"google+sheets\"+OR+\"automation\"+OR+\"webhook\"+when:7d&hl=en-US&gl=US&ceid=US:en", isEnabled: true },
-        { id: "rss-5", name: "Small Business Trends Feed", urlOrPath: "https://smallbiztrends.com/feed/", isEnabled: true }
+        { id: "rss-4", name: "Small Business Trends Feed", urlOrPath: "https://smallbiztrends.com/feed/", isEnabled: true }
       ]
     },
     {
@@ -341,6 +348,13 @@ export const loadBotConfig = (): any => {
             existingPlat.targets.push(defaultTarget);
           }
         }
+      }
+    }
+    // The owner has explicitly opted out of Upwork. Keep stale saved RSS entries disabled.
+    const rssPlatform = config.platforms.find((p: any) => p.platformId === "rss");
+    for (const target of rssPlatform?.targets || []) {
+      if (/upwork\.com/i.test(String(target.urlOrPath || "")) || /upwork/i.test(String(target.name || ""))) {
+        target.isEnabled = false;
       }
     }
     return config;

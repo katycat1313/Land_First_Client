@@ -713,10 +713,42 @@ export default function App() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Local prospect scan failed.");
       setLocalProspectResults(data.results || []);
+      return { success: true, count: Array.isArray(data.results) ? data.results.length : 0 };
     } catch (error: any) {
-      setLocalProspectError(error.message || "Local prospect scan failed.");
+      const message = error.message || "Local prospect scan failed.";
+      setLocalProspectError(message);
+      return { success: false, count: 0, error: message };
     } finally {
       setIsScanningLocalProspects(false);
+    }
+  };
+
+  const handlePacLeadSweep = async (query: string, location: string) => {
+    setIsDiscovering(true);
+    setDiscoveryTrace([]);
+    setDiscoveryMessage(`Scanning public contract sources for ${query} (${location})...`);
+    try {
+      const response = await apiFetch("/api/contracts/discover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query, location })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `Discovery failed (HTTP ${response.status}).`);
+
+      const discovered = Array.isArray(data.opportunities) ? data.opportunities : [];
+      if (discovered.length) setOpportunities(previous => [...discovered, ...previous]);
+      const sources = (Array.isArray(data.sources) ? data.sources : []).map((item: any) =>
+        `${item.source}: ${item.count}${item.error ? ` (error: ${item.error})` : ""}`
+      );
+      setDiscoveryMessage(`Scan finished. ${data.resultCount || 0} listings found; ${data.newCount || 0} new.`);
+      return { success: true, count: Number(data.resultCount || 0), newCount: Number(data.newCount || 0), sources };
+    } catch (error: any) {
+      const message = error.message || "Multi-platform discovery failed.";
+      setDiscoveryMessage(`Error: ${message}`);
+      return { success: false, count: 0, newCount: 0, error: message };
+    } finally {
+      setIsDiscovering(false);
     }
   };
 
@@ -766,8 +798,11 @@ export default function App() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Local prospect scan failed.");
       setLocalProspectResults(data.results || []);
+      return { success: true, count: Array.isArray(data.results) ? data.results.length : 0 };
     } catch (error: any) {
-      setLocalProspectError(error.message || "Local prospect scan failed.");
+      const message = error.message || "Local prospect scan failed.";
+      setLocalProspectError(message);
+      return { success: false, count: 0, error: message };
     } finally {
       setIsScanningLocalProspects(false);
     }
@@ -3009,6 +3044,7 @@ export default function App() {
         onNavigateView={setActiveView}
         onSelectOpportunity={setSelectedOpp}
         onTriggerLocalProspectScan={handlePacLocalProspectScan}
+        onTriggerLeadSweep={handlePacLeadSweep}
       />
 
       {/* Ollama Local Qwen2.5 Tunnel Configuration Modal */}

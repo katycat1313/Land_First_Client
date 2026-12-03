@@ -141,13 +141,54 @@ function hashString(str: string): string {
 }
 
 // Scraper functions
-export async function scrapeHackerNewsComments(keyword: string, sector: string, semanticQueries?: string[]): Promise<any[]> {
-  console.log("[Hacker News] Crawler is STRICTLY DISABLED (Developer Platform blacklisted to preserve resources).");
-  return [];
-}
-
 // Strict 14-Day Signal Freshness Window (2 weeks max post age)
 export const MAX_POST_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+const freshnessCutoffSeconds = () => Math.floor((Date.now() - MAX_POST_AGE_MS) / 1000);
+const freshnessCutoffDate = () => new Date(Date.now() - MAX_POST_AGE_MS).toISOString().slice(0, 10);
+
+export async function scrapeHackerNewsComments(keyword: string, sector: string, semanticQueries?: string[], budget?: SubrequestBudget): Promise<any[]> {
+  const queries = (semanticQueries || []).map(q => q.trim()).filter(Boolean).slice(0, 2);
+  if (!queries.length) queries.push(keyword.trim() || `${sector} business workflow problem`);
+  const cacheKey = `hn-${sector || "All"}-${keyword || queries.join("|")}`;
+  const cached = scraperCache[cacheKey];
+  if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) return cached.data;
+
+  const results: any[] = [];
+  for (const query of queries) {
+    if (budget && budget.remaining <= 0) break;
+    const params = new URLSearchParams({ query, tags: "comment", numericFilters: `created_at_i>${freshnessCutoffSeconds()}`, hitsPerPage: "20" });
+    try {
+      const response = await fetchWithSlingshot(`https://hn.algolia.com/api/v1/search_by_date?${params}`, {
+        headers: { "Accept": "application/json", "User-Agent": "LandFirstClient/1.0" }
+      }, budget);
+      if (!response.ok) {
+        console.warn(`[Hacker News] Search returned HTTP ${response.status}.`);
+        continue;
+      }
+      const data: any = await response.json();
+      for (const hit of data?.hits || []) {
+        const timestamp = Number(hit.created_at_i) * 1000;
+        const body = cleanHtmlAndCdata(hit.comment_text || "");
+        if (!Number.isFinite(timestamp) || Date.now() - timestamp > MAX_POST_AGE_MS || Date.now() - timestamp < -5 * 60 * 1000 || !body) continue;
+        if (results.some(item => item.id === `hn-${hit.objectID}`)) continue;
+        const title = cleanHtmlAndCdata(hit.story_title || hit.title || "Hacker News discussion");
+        results.push({
+          id: `hn-${hit.objectID}`,
+          author: hit.author || "Hacker News user",
+          sourcePlatform: "Hacker News",
+          sourceUrl: `https://news.ycombinator.com/item?id=${encodeURIComponent(hit.objectID)}`,
+          text: `${title}\n\n${body}`.slice(0, 2000),
+          title,
+          timestamp
+        });
+      }
+    } catch (error: any) {
+      console.warn(`[Hacker News] Search failed: ${error?.message || error}`);
+    }
+  }
+  scraperCache[cacheKey] = { timestamp: Date.now(), data: results };
+  return results;
+}
 
 export async function scrapeRedditPublicJSON(keyword: string, sector: string, semanticQueries?: string[], budget?: SubrequestBudget): Promise<any[]> {
   const cacheKey = `reddit-${sector || "All"}-${keyword || ""}`;
@@ -167,7 +208,8 @@ export async function scrapeRedditPublicJSON(keyword: string, sector: string, se
       "E-commerce & Retail Logistics": ["shopify", "ecommerce", "fulfillment"],
       "Marketing agency": ["agency", "marketingagency", "digitalmarketing", "PPC", "SEO"],
       "Marketing Agencies": ["agency", "marketingagency", "digitalmarketing", "PPC", "SEO"],
-      "Niche Hobby Forums / Communities": ["modhelp", "communitymanagers"]
+      "Niche Hobby Forums / Communities": ["modhelp", "communitymanagers"],
+      "Contract Software Development": ["forhire", "freelance_forhire", "remotejs"]
     };
 
     // Determine target subreddits
@@ -184,11 +226,11 @@ export async function scrapeRedditPublicJSON(keyword: string, sector: string, se
 
     const allHits: any[] = [];
     const queries = semanticQueries && semanticQueries.length > 0
-      ? semanticQueries.slice(0, 1)
+      ? semanticQueries.slice(0, 2)
       : (keyword ? [keyword.trim()] : ["tedious OR manual OR spreadsheet", "anyone else struggling"]);
 
     const targetSubs = subs.slice(0, 2);
-    const targetQueries = queries.slice(0, 1);
+    const targetQueries = queries.slice(0, 2);
     const headers = {
       "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
       "Accept": "application/json, text/plain, */*",
@@ -222,7 +264,7 @@ export async function scrapeRedditPublicJSON(keyword: string, sector: string, se
                 const post = child.data;
                 // Enforce 14-day freshness window
                 const postAgeMs = post.created_utc ? (Date.now() - (post.created_utc * 1000)) : 0;
-                if (post.created_utc && postAgeMs > MAX_POST_AGE_MS) {
+                if (!post.created_utc || postAgeMs > MAX_POST_AGE_MS || postAgeMs < -5 * 60 * 1000) {
                   continue; // Discard posts older than 14 days
                 }
 
@@ -297,14 +339,14 @@ export async function scrapeDiscourse(domain: string, keyword: string, sector: s
 
   const results: any[] = [];
   const queries = semanticQueries && semanticQueries.length > 0
-    ? semanticQueries.slice(0, 1)
+    ? semanticQueries.slice(0, 2)
     : (keyword ? [keyword.trim()] : ["manual", "workflow"]);
 
   try {
     let cleanDomain = domain.replace(/https?:\/\//i, "").split("/")[0];
     if (!cleanDomain) return [];
 
-    for (const q of queries.slice(0, 1)) {
+    for (const q of queries.slice(0, 2)) {
       if (budget && budget.remaining <= 0) break;
       const url = `https://${cleanDomain}/search.json?q=${encodeURIComponent(q)}`;
       console.log(`[Discourse] Searching ${cleanDomain} for query: "${q}"...`);
@@ -327,47 +369,25 @@ export async function scrapeDiscourse(domain: string, keyword: string, sector: s
           const topicMap = new Map();
           for (const t of topics) topicMap.set(t.id, t);
 
-          for (const post of posts.slice(0, 4)) {
+          for (const post of posts.slice(0, 8)) {
             const text = post.blurb || post.cooked || "";
-            if (text.length > 25) {
+            const timestamp = post.created_at ? Date.parse(post.created_at) : NaN;
+            if (text.length > 25 && Number.isFinite(timestamp) && Date.now() - timestamp <= MAX_POST_AGE_MS && Date.now() - timestamp >= -5 * 60 * 1000) {
               const topic = topicMap.get(post.topic_id) || {};
+              if (!post.topic_id || !topic.title) continue;
               results.push({
                 id: `discourse-${cleanDomain}-${post.id}`,
                 author: post.username || "Discourse_User",
                 sourcePlatform: `Discourse (${cleanDomain})`,
-                sourceUrl: `https://${cleanDomain}/t/${topic.slug || "topic"}/${post.topic_id}`,
+                sourceUrl: `https://${cleanDomain}/t/${topic.slug || "topic"}/${post.topic_id}/${post.post_number || 1}`,
                 text: `${topic.title || "Discussion"}\n\n${cleanHtmlAndCdata(text)}`.substring(0, 1500),
-                title: topic.title || "Discussion"
+                title: topic.title,
+                timestamp
               });
             }
           }
         } catch (parseErr) { }
       }
-    }
-
-    if (results.length === 0 && consumeSubrequestBudget(budget, `Discourse latest.json -> ${cleanDomain}`)) {
-      const url = `https://${cleanDomain}/latest.json`;
-      try {
-        const response = await fetch(url, {
-          headers: {
-            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
-          }
-        });
-        if (response.ok) {
-          const data: any = await response.json();
-          const topics = data?.topic_list?.topics || [];
-          for (const topic of topics.slice(0, 3)) {
-            results.push({
-              id: `discourse-${cleanDomain}-${topic.id}`,
-              author: topic.last_poster_username || "Discourse_User",
-              sourcePlatform: `Discourse (${cleanDomain})`,
-              sourceUrl: `https://${cleanDomain}/t/${topic.slug || "topic"}/${topic.id}`,
-              text: `${topic.title}\n\nLatest topic regarding operational issues.`,
-              title: topic.title || "Latest Discussion"
-            });
-          }
-        }
-      } catch (err) { }
     }
 
     scraperCache[cacheKey] = { timestamp: Date.now(), data: results };
@@ -410,7 +430,7 @@ export async function scrapeRSSFeed(feedUrl: string, platformName: string, budge
       const itemXml = match[1];
       const pubDateStr = extractXmlField(itemXml, "pubDate") || extractXmlField(itemXml, "dc:date") || extractXmlField(itemXml, "published");
       const pubTime = pubDateStr ? Date.parse(pubDateStr) : NaN;
-      if (!isNaN(pubTime) && (Date.now() - pubTime > MAX_POST_AGE_MS)) {
+      if (isNaN(pubTime) || Date.now() - pubTime > MAX_POST_AGE_MS || Date.now() - pubTime < -5 * 60 * 1000) {
         continue; // Discard RSS item older than 14 days
       }
 
@@ -428,7 +448,7 @@ export async function scrapeRSSFeed(feedUrl: string, platformName: string, budge
         const entryXml = match[1];
         const updatedStr = extractXmlField(entryXml, "updated") || extractXmlField(entryXml, "published");
         const entryTime = updatedStr ? Date.parse(updatedStr) : NaN;
-        if (!isNaN(entryTime) && (Date.now() - entryTime > MAX_POST_AGE_MS)) {
+        if (isNaN(entryTime) || Date.now() - entryTime > MAX_POST_AGE_MS || Date.now() - entryTime < -5 * 60 * 1000) {
           continue; // Discard Atom item older than 14 days
         }
 
@@ -520,16 +540,98 @@ export async function scrapeWithFirecrawl(targetUrl: string, platformName: strin
   }
 }
 
-export async function scrapeGitHubIssues(keyword: string, sector: string, semanticQueries?: string[]): Promise<any[]> {
-  return [];
+export async function scrapeGitHubIssues(keyword: string, sector: string, semanticQueries?: string[], budget?: SubrequestBudget): Promise<any[]> {
+  const queries = (semanticQueries || []).map(q => q.trim()).filter(Boolean).slice(0, 2);
+  if (!queries.length) queries.push(keyword.trim() || `${sector} business workflow`);
+  const cacheKey = `github-issues-${sector || "All"}-${keyword || queries.join("|")}`;
+  const cached = scraperCache[cacheKey];
+  if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) return cached.data;
+  const results: any[] = [];
+
+  for (const query of queries) {
+    if (budget && budget.remaining <= 0) break;
+    const params = new URLSearchParams({
+      q: `${query} is:issue is:open created:>=${freshnessCutoffDate()}`,
+      sort: "created", order: "desc", per_page: "20"
+    });
+    try {
+      const response = await fetchWithSlingshot(`https://api.github.com/search/issues?${params}`, {
+        headers: {
+          "Accept": "application/vnd.github+json",
+          "User-Agent": "LandFirstClient/1.0",
+          ...(process.env.GITHUB_TOKEN ? { "Authorization": `Bearer ${process.env.GITHUB_TOKEN}` } : {})
+        }
+      }, budget);
+      if (!response.ok) {
+        console.warn(`[GitHub Issues] Search returned HTTP ${response.status}.`);
+        continue;
+      }
+      const data: any = await response.json();
+      for (const issue of data?.items || []) {
+        const timestamp = Date.parse(issue.created_at || "");
+        const body = String(issue.body || "").trim();
+        if (!Number.isFinite(timestamp) || Date.now() - timestamp > MAX_POST_AGE_MS || Date.now() - timestamp < -5 * 60 * 1000) continue;
+        if (!issue.html_url || !issue.title || !body || /\[bot\]$/i.test(issue.user?.login || "")) continue;
+        if (results.some(item => item.id === `github-issue-${issue.id}`)) continue;
+        results.push({
+          id: `github-issue-${issue.id}`,
+          author: issue.user?.login || "GitHub user",
+          sourcePlatform: "GitHub Issues",
+          sourceUrl: issue.html_url,
+          text: `${issue.title}\n\n${body}`.slice(0, 3000),
+          title: issue.title,
+          timestamp
+        });
+      }
+    } catch (error: any) {
+      console.warn(`[GitHub Issues] Search failed: ${error?.message || error}`);
+    }
+  }
+  scraperCache[cacheKey] = { timestamp: Date.now(), data: results };
+  return results;
 }
 
 export async function scrapeMastodonStatuses(keyword: string, sector: string): Promise<any[]> {
   return [];
 }
 
-export async function scrapeStackExchange(keyword: string, sector: string, semanticQueries?: string[]): Promise<any[]> {
-  return [];
+export async function scrapeStackExchange(keyword: string, sector: string, semanticQueries?: string[], budget?: SubrequestBudget): Promise<any[]> {
+  const query = (semanticQueries || []).map(value => value.trim()).find(Boolean) || keyword.trim() || `${sector} business workflow`;
+  const cacheKey = `stackexchange-${sector || "All"}-${query}`;
+  const cached = scraperCache[cacheKey];
+  if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) return cached.data;
+  const params = new URLSearchParams({
+    order: "desc", sort: "creation", fromdate: String(freshnessCutoffSeconds()),
+    site: "smallbusiness", q: query, pagesize: "20", filter: "withbody"
+  });
+  try {
+    const response = await fetchWithSlingshot(`https://api.stackexchange.com/2.3/search/advanced?${params}`, {
+      headers: { "Accept": "application/json", "User-Agent": "LandFirstClient/1.0" }
+    }, budget);
+    if (!response.ok) {
+      console.warn(`[Stack Exchange] Search returned HTTP ${response.status}.`);
+      return [];
+    }
+    const data: any = await response.json();
+    const results = (data?.items || []).flatMap((item: any) => {
+      const timestamp = Number(item.creation_date) * 1000;
+      if (!Number.isFinite(timestamp) || Date.now() - timestamp > MAX_POST_AGE_MS || Date.now() - timestamp < -5 * 60 * 1000 || !item.link || !item.title || !item.body) return [];
+      return [{
+        id: `stackexchange-${item.question_id}`,
+        author: item.owner?.display_name || "Stack Exchange user",
+        sourcePlatform: "Stack Exchange (Small Business)",
+        sourceUrl: item.link,
+        text: `${cleanHtmlAndCdata(item.title)}\n\n${cleanHtmlAndCdata(item.body)}`.slice(0, 2500),
+        title: cleanHtmlAndCdata(item.title),
+        timestamp
+      }];
+    });
+    scraperCache[cacheKey] = { timestamp: Date.now(), data: results };
+    return results;
+  } catch (error: any) {
+    console.warn(`[Stack Exchange] Search failed: ${error?.message || error}`);
+    return [];
+  }
 }
 
 export async function scrapeDiscordMessages(botToken: string, channelId: string): Promise<any[]> {

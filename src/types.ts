@@ -46,7 +46,14 @@ export interface Opportunity {
   valueAdditionIdeas: string[];
   
   // Post Classification (Help Seeker vs Solution Sharer vs Noise)
-  classification?: 'help_seeker' | 'solution_sharer' | 'noise';
+  classification?: 'help_seeker' | 'solution_sharer' | 'noise' | 'contract_opportunity';
+  contractDetails?: {
+    employmentType: string;
+    location: string;
+    compensation: string;
+    applicationUrl: string;
+    postedAt: string;
+  };
   
   // Personal Lead Tracking & CRM
   status: 'New' | 'Saved' | 'Contacted' | 'Replied' | 'In Discussion' | 'Potential Product' | 'Archived';

@@ -22,6 +22,7 @@ import { LOCAL_BUSINESS_CATEGORIES, scanGooglePlaces } from "./server/googlePlac
 import { runFullEnrichment } from "./server/prospectEnricher";
 import { formatSocialPlatformProfilesForPrompt, getSocialPlatformProfile } from "./server/socialPlatformProfiles";
 import { findOpenVisualReferences } from "./server/visualReferences";
+import { discoverContractWork } from "./server/contractJobs";
 
 import {
   generateUnifiedLLM,
@@ -1557,7 +1558,7 @@ app.post("/api/opportunities/discover", async (req, res) => {
         if (!(isEnabled("hn") && budgetOk())) return;
         logTrace(`[Hacker News] Initiating crawler for query "${keyword || ""}"...`);
         try {
-          scrapedHN = await scrapeHackerNewsComments(keyword, targetSector, semanticQueries);
+          scrapedHN = await scrapeHackerNewsComments(keyword, targetSector, semanticQueries, subrequestBudget);
           logTrace(`[Hacker News] Successfully crawled ${scrapedHN.length} comments.`);
         } catch (e: any) {
           logTrace(`❌ [Hacker News] Crawling failed: ${e.message || e}`);
@@ -1577,7 +1578,7 @@ app.post("/api/opportunities/discover", async (req, res) => {
         if (!(isEnabled("github") && budgetOk())) return;
         logTrace(`[GitHub] Initiating public Issues crawler...`);
         try {
-          scrapedGitHub = await scrapeGitHubIssues(keyword, targetSector, semanticQueries);
+          scrapedGitHub = await scrapeGitHubIssues(keyword, targetSector, semanticQueries, subrequestBudget);
           logTrace(`[GitHub] Successfully crawled ${scrapedGitHub.length} issues.`);
         } catch (e: any) {
           logTrace(`❌ [GitHub] Crawling failed: ${e.message || e}`);
@@ -1597,7 +1598,7 @@ app.post("/api/opportunities/discover", async (req, res) => {
         if (!(isEnabled("stackexchange") && budgetOk())) return;
         logTrace(`[Stack Exchange] Initiating public questions crawler...`);
         try {
-          scrapedSE = await scrapeStackExchange(keyword, targetSector, semanticQueries);
+          scrapedSE = await scrapeStackExchange(keyword, targetSector, semanticQueries, subrequestBudget);
           logTrace(`[Stack Exchange] Successfully crawled ${scrapedSE.length} questions.`);
         } catch (e: any) {
           logTrace(`❌ [Stack Exchange] Crawling failed: ${e.message || e}`);
@@ -1752,11 +1753,11 @@ app.post("/api/opportunities/discover", async (req, res) => {
       logTrace(`Live crawl returned 0 hits for "${keyword}". Running a single bounded broad-query retry (budget remaining: ${subrequestBudget.remaining})...`);
       const fallbackSemanticQueries = await generateSemanticQueries(targetSector, "");
 
-      const fallbackHN = (isEnabled("hn") && budgetOk()) ? await scrapeHackerNewsComments("", targetSector, fallbackSemanticQueries) : [];
+      const fallbackHN = (isEnabled("hn") && budgetOk()) ? await scrapeHackerNewsComments("", targetSector, fallbackSemanticQueries, subrequestBudget) : [];
       const fallbackReddit = (isEnabled("reddit") && budgetOk()) ? await scrapeRedditPublicJSON("", targetSector, fallbackSemanticQueries, subrequestBudget) : [];
-      const fallbackGitHub = (isEnabled("github") && budgetOk()) ? await scrapeGitHubIssues("", targetSector, fallbackSemanticQueries) : [];
+      const fallbackGitHub = (isEnabled("github") && budgetOk()) ? await scrapeGitHubIssues("", targetSector, fallbackSemanticQueries, subrequestBudget) : [];
       const fallbackMastodon = (isEnabled("mastodon") && budgetOk()) ? await scrapeMastodonStatuses("", targetSector) : [];
-      const fallbackSE = (isEnabled("stackexchange") && budgetOk()) ? await scrapeStackExchange("", targetSector, fallbackSemanticQueries) : [];
+      const fallbackSE = (isEnabled("stackexchange") && budgetOk()) ? await scrapeStackExchange("", targetSector, fallbackSemanticQueries, subrequestBudget) : [];
 
       const fallbackDiscourse = (isEnabled("discourse") && budgetOk()) ? await (async () => {
         const results: any[] = [];
@@ -1801,22 +1802,10 @@ app.post("/api/opportunities/discover", async (req, res) => {
     }
 
     if (scrapedComments.length === 0) {
-      logTrace("Live crawler feeds returned 0 posts. Utilizing pre-verified, authentic historical backup posts to prevent empty screens...");
-      // Filter backup posts by matching sector keywords in text/title
-      const sectorKeywordsMap: Record<string, string[]> = {
-        "Marketing agency": ["marketing agency", "campaign", "client reporting", "client approval", "scope creep"],
-        "Real Estate & Property Management": ["landlord", "tenant", "real estate", "property", "zoning"],
-        "Construction & Subcontracting": ["contractor", "construction", "blueprint", "estimating", "electricians"],
-        "Professional Services (Accounting/CPA/Law)": ["accounting", "bookkeeping", "CPA", "lawyer", "invoice", "tax"],
-        "Local Small Businesses": ["small business", "scheduling", "inventory", "salon"],
-        "Finance & Invoicing Workflows": ["invoice", "payroll", "billing", "reconciliation"],
-        "E-commerce & Retail Logistics": ["shopify", "shipping", "ecommerce", "freight", "fulfillment"],
-        "Niche Hobby Forums / Communities": ["forum", "moderator", "community", "admin"]
-      };
-      logTrace(`No comments found in primary scrape. Pulling fresh live signals from RSS index...`);
+      logTrace("Live crawler feeds returned 0 posts. Trying the fresh live-news index; no historical or simulated posts will be shown.");
       const fallbackUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(targetSector + " workflow manual problem bottleneck")}&hl=en-US&gl=US&ceid=US:en`;
       const freshRss = await scrapeRSSFeed(fallbackUrl, "Google News RSS");
-      scrapedComments = freshRss.filter(c => !c.timestamp || (Date.now() - c.timestamp <= 14 * 86400000));
+      scrapedComments = freshRss.filter(c => Number.isFinite(c.timestamp) && Date.now() - c.timestamp >= 0 && Date.now() - c.timestamp <= 14 * 86400000);
       logTrace(`Loaded ${scrapedComments.length} fresh live RSS items for sector.`);
     }
 
@@ -2014,6 +2003,32 @@ app.post("/api/opportunities/discover", async (req, res) => {
       error: error.message || "AI Opportunity Discovery failed.",
       trace
     });
+  }
+});
+
+// Live contract-work listener: public job feeds and hiring threads, with source-native apply links.
+app.post("/api/contracts/discover", async (req, res) => {
+  try {
+    const scan = await discoverContractWork({ query: String(req.body?.query || ""), location: String(req.body?.location || "") });
+    if (!scan.success) {
+      return res.status(502).set("Cache-Control", "no-store").json(scan);
+    }
+
+    const currentDb = loadOpportunities();
+    const knownUrls = new Set(currentDb.map((item: any) => String(item.sourceUrl || item.originalSourceLink || "").toLowerCase()).filter(Boolean));
+    const newOpportunities = scan.opportunities.filter((item: any) => !knownUrls.has(String(item.sourceUrl || "").toLowerCase()));
+    if (newOpportunities.length > 0) saveOpportunities([...newOpportunities, ...currentDb]);
+
+    res.set("Cache-Control", "no-store").json({
+      success: true,
+      scannedAt: scan.scannedAt,
+      sources: scan.sources,
+      resultCount: scan.opportunities.length,
+      newCount: newOpportunities.length,
+      opportunities: newOpportunities
+    });
+  } catch (error: any) {
+    res.status(500).set("Cache-Control", "no-store").json({ error: error?.message || "Contract search failed." });
   }
 });
 

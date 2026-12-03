@@ -26,7 +26,8 @@ interface PacOverlayProps {
   activeView?: string;
   onNavigateView?: (view: 'board' | 'crm' | 'memory' | 'bots' | 'partner' | 'learning' | 'social-posting') => void;
   onSelectOpportunity?: (opp: Opportunity | null) => void;
-  onTriggerLocalProspectScan?: (location: string, category: string, signalFilters?: string[]) => void;
+  onTriggerLocalProspectScan?: (location: string, category: string, signalFilters?: string[]) => Promise<{ success: boolean; count: number; error?: string }>;
+  onTriggerLeadSweep?: (query: string, location: string) => Promise<{ success: boolean; count: number; newCount: number; sources?: string[]; error?: string }>;
 }
 
 export default function PacOverlay({
@@ -37,7 +38,8 @@ export default function PacOverlay({
   activeView,
   onNavigateView,
   onSelectOpportunity,
-  onTriggerLocalProspectScan
+  onTriggerLocalProspectScan,
+  onTriggerLeadSweep
 }: PacOverlayProps) {
   // Draggable state
   const [position, setPosition] = useState(() => {
@@ -927,7 +929,18 @@ export default function PacOverlay({
       const signalFilters = (localScanMatch[3] || "").split(",").map(value => value.trim().toLowerCase()).filter(Boolean).map(value => value === "unclaimed" ? "likely_unclaimed" : value);
       setComputerLogs(prev => [...prev, `[P.A.C. ACTION] 🗺️ Triggering Google Places scan for "${category}" in "${location}"${signalFilters.length ? ` (${signalFilters.join(", ")})` : ""}...`]);
       onNavigateView?.("bots");
-      onTriggerLocalProspectScan?.(location, category, signalFilters);
+      const scanPromise = onTriggerLocalProspectScan?.(location, category, signalFilters);
+      if (scanPromise) {
+        scanPromise.then(result => {
+          setComputerLogs(prev => [...prev, result.success
+            ? `[P.A.C. ACTION] Google Places scan completed: ${result.count} results.`
+            : `[P.A.C. ACTION-ERR] Google Places scan failed: ${result.error || "unknown error"}`]);
+        }).catch(error => {
+          setComputerLogs(prev => [...prev, `[P.A.C. ACTION-ERR] Google Places scan failed: ${error?.message || error}`]);
+        });
+      } else {
+        setComputerLogs(prev => [...prev, "[P.A.C. ACTION-ERR] Google Places scan is unavailable in this app session."]);
+      }
     }
 
     // 0g. Plan Weekly Social Campaign Action Tag
@@ -1654,7 +1667,7 @@ Rule 2: VOICE ONLY. Never use asterisks (*) or markdown formatting (no bold/bull
 Rule 3: NO FLUFF. No AI buzzwords (delve, synergy, leverage, game-changer). Keep spoken turns short (2-4 sentences max).
 Rule 4: TARGETS. Focus on micro-businesses (plumbers, HVAC, agencies, real estate). Exclude healthcare/corporates.
 Rule 5: DELIVERY. We build custom MVPs, n8n/Zapier workflows, and voice bots using an AI agent fleet. DMs are sent by the user via 1-click browser deep-links, not background bots.
-Rule 6: GOOGLE MAPS SCANNER. You have a BUILT-IN Google Maps scanner. When the user asks to find local leads, scan an area, find unclaimed or incomplete profiles, or research local businesses on Google Maps, you MUST call the scan_google_maps function immediately. NEVER say you cannot scan Google Maps or that you lack this tool. Set unclaimed_only to true when user wants unclaimed or incomplete profiles.
+Rule 6: CONTRACT-WORK LISTENER. When the user wants paid freelance, contract, or project work, call trigger_lead_sweep. It searches current public hiring threads and remote contract listings, then reports the actual completed result. Do not present local businesses as jobs. Never claim a scan ran until its tool response confirms completion, and never claim private platforms were searched without an authorized connector.
 Approved Blueprints: ${JSON.stringify(giveawayBlueprints)}
 Active Opportunities: ${JSON.stringify((opportunities || []).map(o => ({ id: o.id, title: o.title, industry: o.industry, score: o.opportunityScore, status: o.status || "Saved" })))}
 Memory: ${agentMemory.summary || ""} | Distilled: ${conversationSummary || ""}
@@ -1773,17 +1786,17 @@ Tools: list_opportunities, pull_up_card, update_opportunity_card, trigger_lead_s
                   },
                   {
                     name: "trigger_lead_sweep",
-                    description: "Triggers the bot fleet crawlers to sweep all configured platforms (Reddit, Discourse, RSS, Firecrawl, etc.) for new business opportunities in a specific sector or keyword.",
+                    description: "Searches live public sources for paid software-development contract, freelance, and project listings, then returns the completed result.",
                     parameters: {
                       type: "object",
                       properties: {
-                        sector: {
+                        query: {
                           type: "string",
-                          description: "Target industry sector (e.g. 'Local Small Businesses', 'Construction & Subcontracting', 'Real Estate & Property Management', 'Marketing agency'). Optional."
+                          description: "Optional skills or work type, such as React, TypeScript, AI apps, or full-stack."
                         },
-                        keyword: {
+                        location: {
                           type: "string",
-                          description: "Target focus keyword or bottleneck phrase (e.g. 'HVAC', 'scheduling', 'spreadsheet'). Optional."
+                          description: "Optional location or remote preference."
                         }
                       }
                     }
@@ -2034,52 +2047,27 @@ Tools: list_opportunities, pull_up_card, update_opportunity_card, trigger_lead_s
                 responseOutput = `Subsystem self-diagnostics completed. Tested all 5 core subsystems: Deepgram Voice (OK), Gemini Chat (OK), Memory Bank (OK), UI Navigator (OK), Audio Engine (OK). All operational.`;
                 setComputerLogs(prev => [...prev, `[DEEPGRAM-TOOL] P.A.C. executed full diagnostics self-check.`]);
               } else if (funcName === "trigger_lead_sweep") {
-                setComputerLogs(prev => [...prev, `[P.A.C. TOOL-USE] 📡 Triggering active lead sweep in background...`]);
-                
-                // Immediately return success output so the voice session loop is NOT blocked
-                responseOutput = "Lead sweep has been launched in the background. I will check back and update you as soon as the bot fleet completes the crawl.";
-                
-                // Execute the actual crawl in a background promise
-                apiFetch("/api/bot-config/trigger-sweep", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" }
-                }).then(async (res) => {
-                  if (res.ok) {
-                    setComputerLogs(prev => [...prev, `[P.A.C. BACKGROUND] Sweep initiated on server.`]);
-                    // Poll crawl status until it's finished
-                    const pollInterval = setInterval(async () => {
-                      try {
-                        const statusRes = await apiFetch("/api/crawl/status");
-                        if (statusRes.ok) {
-                          const statusData = await statusRes.json();
-                          if (!statusData.active) {
-                            clearInterval(pollInterval);
-                            const foundCount = statusData.foundOppsCount || 0;
-                            onRefreshOpportunities?.();
-                            setComputerLogs(prev => [...prev, `[P.A.C. BACKGROUND] Sweep complete! Found ${foundCount} new opportunities.`]);
-                            
-                            // Inject a system notice text directly into the voice session history to inform PAC
-                            if (dgSocketRef.current && dgSocketRef.current.readyState === WebSocket.OPEN) {
-                              dgSocketRef.current.send(JSON.stringify({
-                                type: "InjectUserMessage",
-                                content: `SYSTEM: Background lead sweep completed. Found ${foundCount} new opportunities. Let the user know!`
-                              }));
-                            }
-                          } else {
-                            setComputerLogs(prev => [...prev, `[P.A.C. BACKGROUND] Crawling progress: ${statusData.progress}...`]);
-                          }
-                        }
-                      } catch (pollErr) {
-                        clearInterval(pollInterval);
-                        console.error("Error polling crawl status:", pollErr);
-                      }
-                    }, 3000);
-                  } else {
-                    setComputerLogs(prev => [...prev, `[P.A.C. BACKGROUND-ERR] Sweep failed: HTTP ${res.status}`]);
+                const query = String(rawArgs.query || rawArgs.keyword || "full-stack software developer AI apps React TypeScript contract");
+                const location = String(rawArgs.location || "Remote / US");
+                setComputerLogs(prev => [...prev, `[P.A.C. TOOL-USE] Searching live contract listings for ${query}${location ? ` (${location})` : ""}...`]);
+                if (!onTriggerLeadSweep) {
+                  responseOutput = "Contract-work search is unavailable in this app session. No search was started.";
+                } else {
+                  try {
+                    const result = await onTriggerLeadSweep(query, location);
+                    if (result.success) {
+                      const sources = result.sources?.length ? ` Sources checked: ${result.sources.join(", ")}.` : "";
+                      responseOutput = `The contract search finished. It found ${result.count} matching listings and added ${result.newCount} new ones to your board.${sources}`;
+                      setComputerLogs(prev => [...prev, `[P.A.C. TOOL-USE] Contract search finished: ${result.count} matches; ${result.newCount} new.`]);
+                    } else {
+                      responseOutput = `The contract search failed: ${result.error || "unknown error"}.`;
+                      setComputerLogs(prev => [...prev, `[P.A.C. TOOL-ERR] Contract search failed: ${result.error || "unknown error"}`]);
+                    }
+                  } catch (error: any) {
+                    responseOutput = `The contract search failed: ${error?.message || error}.`;
+                    setComputerLogs(prev => [...prev, `[P.A.C. TOOL-ERR] Contract search failed: ${error?.message || error}`]);
                   }
-                }).catch(err => {
-                  setComputerLogs(prev => [...prev, `[P.A.C. BACKGROUND-ERR] Sweep failed: ${err.message || err}`]);
-                });
+                }
               } else if (funcName === "check_crawl_status") {
                 setComputerLogs(prev => [...prev, `[P.A.C. TOOL-USE] 📡 Checking background crawl status...`]);
                 try {
@@ -2138,9 +2126,24 @@ Tools: list_opportunities, pull_up_card, update_opportunity_card, trigger_lead_s
                 const unclaimedOnly = Boolean(rawArgs.unclaimed_only);
                 setComputerLogs(prev => [...prev, `[P.A.C. TOOL-USE] 🗺️ Scanning Google Maps for "${category}" in "${location}"${unclaimedOnly ? " (unclaimed only)" : ""}...`]);
                 onNavigateView?.("bots");
-                responseOutput = `Scanning Google Maps for ${category} businesses in ${location}${unclaimedOnly ? " with incomplete or unclaimed profiles" : ""}. Navigating to the Local Business Signal Scan panel now — results will appear there in a few seconds.`;
-                // Fire the actual scan in the background
-                onTriggerLocalProspectScan?.(location, category, unclaimedOnly ? ["likely_unclaimed"] : []);
+                if (!location.trim()) {
+                  responseOutput = "I need a city or service area before I can run the Google Maps scan.";
+                } else if (!onTriggerLocalProspectScan) {
+                  responseOutput = "The Google Maps scan is unavailable in this app session. No scan was started.";
+                } else {
+                  try {
+                    const result = await onTriggerLocalProspectScan(location, category, unclaimedOnly ? ["likely_unclaimed"] : []);
+                    responseOutput = result.success
+                      ? `The Google Maps scan finished and returned ${result.count} businesses. The results are displayed in the Local Business Signal Scan panel.`
+                      : `The Google Maps scan failed: ${result.error || "unknown error"}. No results were returned.`;
+                    setComputerLogs(prev => [...prev, result.success
+                      ? `[P.A.C. TOOL-USE] Google Maps scan completed: ${result.count} results.`
+                      : `[P.A.C. TOOL-ERR] Google Maps scan failed: ${result.error || "unknown error"}`]);
+                  } catch (error: any) {
+                    responseOutput = `The Google Maps scan failed: ${error?.message || error}.`;
+                    setComputerLogs(prev => [...prev, `[P.A.C. TOOL-ERR] Google Maps scan failed: ${error?.message || error}`]);
+                  }
+                }
               } else if (funcName === "plan_weekly_campaign") {
                 const args = safeParseJSON(msg.arguments || "{}");
                 const topic = args.topic;
