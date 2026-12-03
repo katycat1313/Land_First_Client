@@ -1826,21 +1826,47 @@ app.post("/api/opportunities/discover", async (req, res) => {
     // (a) don't burn tokens evaluating generic topical chatter, and (b) surface the
     // strongest near-term-need + willingness-to-pay candidates first.
     const rawCount = scrapedComments.length;
-    scrapedComments = scrapedComments
+    const rankedComments = scrapedComments
       .map((c: any) => {
-        const { score, signals } = scoreBuyerIntent(`${c.title || ""} ${c.text || ""}`);
+        const { score, signals } = scoreBuyerIntent((c.title || "") + " " + (c.text || ""));
         return { ...c, _intentScore: score, _intentSignals: signals };
       })
-      // Cut posts that read as promotional/solution-pitching rather than someone in need.
       .filter((c: any) => c._intentScore > -3)
       .sort((a: any, b: any) => b._intentScore - a._intentScore);
 
-    const MAX_ITEMS_FOR_AI = 60;
-    const trimmedForBudget = scrapedComments.length > MAX_ITEMS_FOR_AI;
-    if (trimmedForBudget) {
-      scrapedComments = scrapedComments.slice(0, MAX_ITEMS_FOR_AI);
+    const byProvider = new Map<string, any[]>();
+    for (const comment of rankedComments) {
+      const sourceLabel = String(comment.sourcePlatform || "Unknown").trim();
+      const lowerSource = sourceLabel.toLowerCase();
+      const provider = lowerSource.startsWith("reddit") ? "Reddit"
+        : lowerSource.startsWith("discourse") ? "Discourse"
+        : lowerSource.startsWith("quora") ? "Quora"
+        : lowerSource.startsWith("linkedin") ? "LinkedIn"
+        : lowerSource.startsWith("rss") ? sourceLabel
+        : sourceLabel;
+      const bucket = byProvider.get(provider) || [];
+      bucket.push(comment);
+      byProvider.set(provider, bucket);
     }
-    logTrace(`Buyer-intent pre-scoring applied: ${rawCount} raw → ${scrapedComments.length} sent to AI (dropped low/negative-signal noise${trimmedForBudget ? `, capped to top ${MAX_ITEMS_FOR_AI} by intent score` : ""}).`);
+
+    const MAX_ITEMS_FOR_AI = 60;
+    const sourceBuckets = Array.from(byProvider.values());
+    const balancedComments: any[] = [];
+    for (let rank = 0; balancedComments.length < MAX_ITEMS_FOR_AI; rank++) {
+      let foundAtRank = false;
+      for (const bucket of sourceBuckets) {
+        if (bucket[rank]) {
+          balancedComments.push(bucket[rank]);
+          foundAtRank = true;
+          if (balancedComments.length >= MAX_ITEMS_FOR_AI) break;
+        }
+      }
+      if (!foundAtRank) break;
+    }
+    const trimmedForBudget = rankedComments.length > balancedComments.length;
+    scrapedComments = balancedComments;
+    const sourceSummary = Array.from(byProvider.entries()).map(([source, items]) => source + ": " + items.length).join(", ");
+    logTrace("Buyer-intent ranking with source balancing applied: " + rawCount + " raw → " + scrapedComments.length + " sent to AI" + (trimmedForBudget ? " (trimmed to " + MAX_ITEMS_FOR_AI + ")" : "") + ". Source counts: " + (sourceSummary || "none") + ".");
 
     const sectorQualificationRules = targetSector === "Marketing agency" ? `
       MARKETING-AGENCY DECISION-MAKER QUALIFICATION:
@@ -3847,26 +3873,69 @@ function initScheduler() {
 let telegramPollingActive = false;
 
 // Helper: Perform targeted autonomous web search for LinkedIn/forum discussions using Google News RSS
-async function searchWebForProspects(query: string, sector: string = "Small Business"): Promise<any[]> {
-  const results: any[] = [];
-  try {
-    // 1. Search LinkedIn discussion posts & group topics via public Google News RSS
-    const linkedInQuery = `site:linkedin.com/pulse OR site:linkedin.com/posts "${query}" "struggling" OR "frustrated" OR "recommend" OR "bottleneck"`;
-    const linkedInUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(linkedInQuery)}&hl=en-US&gl=US&ceid=US:en`;
-    const linkedInHits = await scrapeRSSFeed(linkedInUrl, "LinkedIn Public Feed");
-    results.push(...linkedInHits);
+function isPacSearchRequest(rawText: string): boolean {
+  const text = String(rawText || "").trim();
+  return /^(?:(?:hey\s+)?pac[,:]?\s*)?(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?(?:i\s+want\s+you\s+to\s+)?(?:search(?:\s+for)?|find|look\s+for|look\s+up|scan(?:\s+for)?|research|identify)\b/i.test(text)
+    || /\b(?:search|find|look\s+for|scan(?:\s+for)?)\b.{0,120}\b(?:posts?|threads?|discussions?|prospects?|leads?|mentions?|hiring|agencies|developers?)\b/i.test(text);
+}
 
-    // 2. Search targeted trade forums & subreddits
-    const forumQuery = `site:reddit.com OR site:quora.com "${query}" "manual" OR "spreadsheet" OR "hiring" OR "lost leads"`;
-    const forumUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(forumQuery)}&hl=en-US&gl=US&ceid=US:en`;
-    const forumHits = await scrapeRSSFeed(forumUrl, "Trade Forums Feed");
-    results.push(...forumHits);
+function extractPacSearchQuery(rawText: string): string {
+  let query = String(rawText || "").replace(/\s+/g, " ").trim();
+  query = query.replace(/^(?:(?:hey\s+)?pac[,:]?\s*)?(?:please\s+)?(?:(?:can|could|would)\s+you\s+|i\s+want\s+you\s+to\s+)?(?:search(?:\s+for)?|find|look\s+for|look\s+up|scan(?:\s+for)?|research|identify)\s*/i, "");
+  query = query.replace(/^(?:on\s+)?(?:linkedin|reddit|quora|the web)(?:\s+for)?\s+/i, "");
+  query = query.replace(/^(?:me\s+)?(?:any\s+)?(?:public\s+)?(?:social\s+)?(?:posts?|threads?|discussions?|conversations?|mentions?|prospects?|leads?)\s+(?:that\s+are\s+)?/i, "");
+  return query.trim().slice(0, 220) || String(rawText || "").trim().slice(0, 220);
+}
 
-    return results;
-  } catch (err) {
-    console.error("[Autonomous Web Search] Error searching prospects:", err);
-    return [];
+// Targeted, source-balanced search over public pages indexed by Google News.
+async function searchWebForProspects(query: string, sector: string = "Marketing agency"): Promise<any[]> {
+  const searchTerms = extractPacSearchQuery(query);
+  if (!searchTerms) return [];
+
+  const safeSector = String(sector || "").replace(/["\\]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+  const sectorClause = /marketing|advertis|agency/i.test(safeSector)
+    ? '("marketing agency" OR "digital agency" OR "advertising agency" OR "agency owner")'
+    : (safeSector && safeSector.toLowerCase() !== "all" ? '"' + safeSector + '"' : "");
+  const intentClause = '("asking for" OR "looking for" OR "need help" OR "hiring" OR "recommend" OR "struggling" OR "problem")';
+  const sourcePlans = [
+    { label: "LinkedIn public posts", siteFilter: "(site:linkedin.com/posts OR site:linkedin.com/pulse)" },
+    { label: "Agency and marketing communities", siteFilter: "(site:community.hubspot.com OR site:community.make.com OR site:discourse.webflow.com OR site:community.shopify.com)" },
+    { label: "Reddit agency communities", siteFilter: "(site:reddit.com/r/agency OR site:reddit.com/r/marketingagency OR site:reddit.com/r/digitalmarketing OR site:reddit.com/r/PPC OR site:reddit.com/r/SEO)" },
+    { label: "Quora public discussions", siteFilter: "site:quora.com" }
+  ];
+
+  const buckets = await Promise.all(sourcePlans.map(async (source) => {
+    try {
+      const rssQuery = [source.siteFilter, searchTerms, sectorClause, intentClause, "when:14d"].filter(Boolean).join(" ");
+      const feedUrl = "https://news.google.com/rss/search?q=" + encodeURIComponent(rssQuery) + "&hl=en-US&gl=US&ceid=US:en";
+      const hits = await scrapeRSSFeed(feedUrl, source.label + " (Google News indexed)");
+      return hits
+        .filter((hit: any) => hit && hit.title && typeof hit.sourceUrl === "string" && /^https?:\/\//i.test(hit.sourceUrl))
+        .slice(0, 3)
+        .map((hit: any) => ({ ...hit, sourcePlatform: source.label + " (Google News indexed)" }));
+    } catch (error: any) {
+      console.warn("[P.A.C. Public Search] " + source.label + " failed: " + (error?.message || error));
+      return [];
+    }
+  }));
+
+  // Interleave source buckets so one high-volume platform cannot fill the result list.
+  const balanced: any[] = [];
+  const seenUrls = new Set<string>();
+  const seenTitles = new Set<string>();
+  for (let rank = 0; rank < 3; rank++) {
+    for (const bucket of buckets) {
+      const hit = bucket[rank];
+      if (!hit) continue;
+      const urlKey = String(hit.sourceUrl || "").split("#")[0].replace(/\/$/, "").toLowerCase();
+      const titleKey = String(hit.title || "").toLowerCase().replace(/\s+/g, " ").trim();
+      if (seenUrls.has(urlKey) || seenTitles.has(titleKey)) continue;
+      seenUrls.add(urlKey);
+      seenTitles.add(titleKey);
+      balanced.push(hit);
+    }
   }
+  return balanced.slice(0, 12);
 }
 
 async function handleTelegramMessage(chatId: string, incomingText: string) {
@@ -5376,6 +5445,36 @@ Return raw JSON matching this structure exactly:
 app.post("/api/pac/chat", async (req, res) => {
   try {
     const { message, history, screenFrame, opportunities, computerLogs } = req.body;
+    const searchSector = typeof req.body?.searchSector === "string" && req.body.searchSector.trim()
+      ? req.body.searchSector.trim().slice(0, 80)
+      : "Marketing agency";
+    const pacSearchRequested = isPacSearchRequest(message);
+    const pacSearchQuery = pacSearchRequested ? extractPacSearchQuery(message) : "";
+    let pacSearchResults: any[] = [];
+    if (pacSearchRequested && pacSearchQuery) {
+      console.log("[P.A.C. Public Search] Searching for: " + pacSearchQuery + " | sector: " + searchSector);
+      pacSearchResults = await searchWebForProspects(pacSearchQuery, searchSector);
+      console.log("[P.A.C. Public Search] Returned " + pacSearchResults.length + " source-balanced result(s).");
+    }
+    const pacSearchContext = pacSearchRequested
+      ? [
+          "[LIVE PUBLIC SEARCH CONTEXT]",
+          "Search query: " + pacSearchQuery,
+          "Selected sector: " + searchSector,
+          "Search scope: recent public pages indexed by Google News across LinkedIn, agency/marketing communities, Reddit agency communities, and Quora.",
+          pacSearchResults.length
+            ? "Use only these returned records. Keep titles, source labels, URLs, and any quoted text faithful to the records. Do not invent authors, quotes, buyer intent, or findings."
+            : "No matching public records were returned. Say that plainly; do not imply findings or invent examples.",
+          JSON.stringify(pacSearchResults.slice(0, 12).map((hit: any) => ({
+            title: String(hit.title || "").slice(0, 240),
+            author: String(hit.author || "").slice(0, 100),
+            sourcePlatform: String(hit.sourcePlatform || "").slice(0, 120),
+            sourceUrl: String(hit.sourceUrl || "").slice(0, 600),
+            timestamp: hit.timestamp || null,
+            text: String(hit.text || "").slice(0, 900)
+          })))
+        ].join("\n")
+      : "";
     const allowedBinaryTypes = new Set(["application/pdf", "image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"]);
     const attachments = (Array.isArray(req.body?.attachments) ? req.body.attachments : [])
       .slice(0, 4)
@@ -5737,7 +5836,7 @@ ${JSON.stringify(computerLogs || [], null, 2)}
             model: modelCandidate,
             contents: formattedContents,
             config: {
-              systemInstruction: pacSystemPrompt,
+              systemInstruction: pacSearchContext ? pacSystemPrompt + "\n\n" + pacSearchContext : pacSystemPrompt,
               responseMimeType: "application/json",
               responseSchema: {
                 type: Type.OBJECT,
