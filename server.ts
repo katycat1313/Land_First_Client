@@ -3872,7 +3872,7 @@ function initScheduler() {
 // =========================================================================
 let telegramPollingActive = false;
 
-// Helper: Perform targeted autonomous web search for LinkedIn/forum discussions using Google News RSS
+// Shared bounded public-web search for P.A.C. and Telegram requests.
 function isPacSearchRequest(rawText: string): boolean {
   const text = String(rawText || "").trim();
   return /^(?:(?:hey\s+)?pac[,:]?\s*)?(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?(?:i\s+want\s+you\s+to\s+)?(?:search(?:\s+for)?|find|look\s+for|look\s+up|scan(?:\s+for)?|research|identify)\b/i.test(text)
@@ -3908,7 +3908,8 @@ async function searchWebForProspects(query: string, sector: string = "Marketing 
     try {
       const rssQuery = [source.siteFilter, searchTerms, sectorClause, intentClause, "when:14d"].filter(Boolean).join(" ");
       const feedUrl = "https://news.google.com/rss/search?q=" + encodeURIComponent(rssQuery) + "&hl=en-US&gl=US&ceid=US:en";
-      const hits = await scrapeRSSFeed(feedUrl, source.label + " (Google News indexed)");
+      const sourceBudget = { remaining: 3, tunnelDead: { mac: false, g14: false } };
+      const hits = await scrapeRSSFeed(feedUrl, source.label + " (Google News indexed)", sourceBudget);
       return hits
         .filter((hit: any) => hit && hit.title && typeof hit.sourceUrl === "string" && /^https?:\/\//i.test(hit.sourceUrl))
         .slice(0, 3)
