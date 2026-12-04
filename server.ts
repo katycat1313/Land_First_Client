@@ -89,6 +89,51 @@ app.use((req, res, next) => {
   next();
 });
 
+// Proxy the lead handoff server-to-server so the Live Assist integration key is
+// never shipped to the browser. Live Assist redeems the returned one-use token.
+app.post("/api/integrations/live-assist/handoff", async (req, res) => {
+  const appPassword = process.env.APP_PASSWORD;
+  if (appPassword && req.headers["x-app-password"] !== appPassword) {
+    return res.status(401).json({ error: "Unauthorized" });
+  }
+  const baseUrl = process.env.LIVE_ASSIST_BASE_URL?.trim();
+  const apiKey = process.env.LIVE_ASSIST_HANDOFF_API_KEY;
+  if (!baseUrl || !apiKey) {
+    return res.status(503).json({ error: "Live Assist handoff is not configured on the server yet." });
+  }
+
+  const prospect = req.body?.prospect;
+  if (!prospect || typeof prospect !== "object" || typeof prospect.targetName !== "string" || !prospect.targetName.trim()) {
+    return res.status(400).json({ error: "A prospect call brief is required." });
+  }
+
+  try {
+    const handoffEndpoint = new URL("/api/integrations/land-first/handoff", baseUrl).toString();
+    const upstream = await fetchWithRetry(handoffEndpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${apiKey}`
+      },
+      body: JSON.stringify({ prospect }),
+      // A free Render instance can need time to wake from idle.
+      signal: AbortSignal.timeout(60000)
+    }, 0);
+    const data = await upstream.json() as { token?: string; error?: string };
+    if (!upstream.ok || !data.token) {
+      return res.status(upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502)
+        .json({ error: data.error || "Live Assist rejected the call handoff." });
+    }
+
+    const launchUrl = new URL("/", baseUrl);
+    launchUrl.searchParams.set("handoff", data.token);
+    return res.status(201).json({ handoffUrl: launchUrl.toString() });
+  } catch (error: any) {
+    console.error("Live Assist handoff failed:", error?.message || error);
+    return res.status(502).json({ error: "Could not reach Live Interview Assist. Check its URL and service status." });
+  }
+});
+
 // Auth status check
 app.get("/api/auth/status", (req, res) => {
   res.json({ required: !!process.env.APP_PASSWORD });

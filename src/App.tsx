@@ -1067,6 +1067,78 @@ export default function App() {
     return response.json();
   };
 
+  const handleSendToLiveAssist = async (opportunity: Opportunity) => {
+    const pendingWindow = window.open("about:blank", "_blank");
+    if (!pendingWindow) throw new Error("Allow pop-ups for this site, then try again.");
+    pendingWindow.opener = null;
+
+    const enriched = opportunity as Opportunity & {
+      companyName?: string;
+      contactName?: string;
+      contactRole?: string;
+      phone?: string;
+      phoneNumber?: string;
+    };
+    const phoneFromNotes = opportunity.notes?.match(/Phone:\s*([^|\n]+)/i)?.[1]?.trim();
+    const phoneNumber = opportunity.contactPhone || enriched.phone || enriched.phoneNumber || phoneFromNotes || undefined;
+    const sourceEvidence = (opportunity.fullPostText || opportunity.evidence || opportunity.problemSummary || "").slice(0, 1600);
+    const isMapsLead = opportunity.sourcePlatform.includes("Google Maps");
+    const companyName = enriched.companyName || (isMapsLead ? opportunity.author : "") || opportunity.title;
+    const contactName = enriched.contactName || (isMapsLead && !/unknown|decision maker/i.test(opportunity.author) ? opportunity.author : "");
+    const companyOverview = [
+      opportunity.problemSummary && `Reported problem: ${opportunity.problemSummary}`,
+      opportunity.whoIsExperiencing && `Who is affected: ${opportunity.whoIsExperiencing}`,
+      opportunity.currentSolutions && `Current workaround: ${opportunity.currentSolutions}`,
+      opportunity.painLevelExplanation && `Pain assessment: ${opportunity.painLevelExplanation}`
+    ].filter(Boolean).join("\n") || opportunity.title;
+
+    const prospect = {
+      targetName: companyName,
+      contactName,
+      contactRole: enriched.contactRole || "",
+      phoneNumber,
+      niche: opportunity.industry || "Marketing agency",
+      companyOverview,
+      targetPersonas: ["Agency owner", "Marketing director", "Hiring or training lead"],
+      sourcePlatform: opportunity.sourcePlatform,
+      sourceUrl: opportunity.sourceUrl || opportunity.originalSourceLink,
+      sourceEvidence,
+      sourceTimestamp: opportunity.timestamp,
+      coldCallOpening: `Hi, this is Kathleen Casto with Krechet Academy. I came across a public ${opportunity.sourcePlatform} signal about ${opportunity.problemSummary || opportunity.title}. I wanted to ask whether practical onboarding for early-career marketers is something your team is working on. Is that within your role?`,
+      writtenMessage: opportunity.responseDraft || "",
+      diagnosticQuestions: opportunity.suggestedQuestions?.length ? opportunity.suggestedQuestions.slice(0, 5) : [
+        "How do you help junior marketers get hands-on practice before they manage live client campaigns?",
+        "Who owns onboarding and evaluating new marketing hires?",
+        "How many people might need practical training in the next six months?",
+        "What would a successful first cohort need to prove?"
+      ],
+      recommendedOffer: "Start with discovery. If it fits, the 10-seat Course 1 or Course 2 pack is $1,700 for a six-week course with two weeks of retake preparation. Both courses for one learner are $350. White-label pricing is scoped after confirming headcount, branding, hosting, and support needs.",
+      keyPainPoints: [opportunity.problemSummary, opportunity.painLevelExplanation, opportunity.evidence].filter(Boolean),
+      callObjective: "Verify that the public signal is relevant, identify who handles early-career hiring or training, understand headcount and timing, and recommend a seat pack only if it fits. Scope white-label requests individually.",
+      buyerSignalsToListenFor: [
+        "Direct questions about price, seats, start dates, or rollout",
+        "Specific hiring volume, onboarding delays, or senior-staff training burden",
+        "Decision authority, budget owner, and a stated timeline",
+        "Objections or lack of fit; distinguish these from polite interest"
+      ]
+    };
+
+    try {
+      const response = await apiFetch("/api/integrations/live-assist/handoff", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prospect })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.handoffUrl) throw new Error(result.error || "Could not open Live Interview Assist.");
+      pendingWindow.location.replace(result.handoffUrl);
+      setSelectedOpp(null);
+    } catch (error) {
+      pendingWindow.close();
+      throw error;
+    }
+  };
+
   // Get unique lists for filter options
   const industries = ["All", ...Array.from(new Set(opportunities.map(o => o.industry)))];
   const platforms = ["All", ...Array.from(new Set(opportunities.map(o => o.sourcePlatform)))];
@@ -1966,6 +2038,7 @@ export default function App() {
                               id: `prospect-${prospect.placeId || Date.now()}`,
                               title: `${prospect.name || prospect.businessName} — ${prospect.suggestedService || prospect.ourSolution?.slice(0, 40) || "Local Prospect"}`,
                               author: prospect.ownerName || "Unknown decision maker",
+                              contactPhone: prospect.phone || undefined,
                               sourcePlatform: "Google Maps No-Website Scan",
                               sourceUrl: prospect.mapsUrl,
                               text: prospect.painSummary,
@@ -3031,6 +3104,7 @@ export default function App() {
           gmailToken={gmailToken}
           onGmailLogin={handleGmailLogin}
           onGmailLogout={handleGmailLogout}
+          onStartCallAssist={handleSendToLiveAssist}
         />
       )}
 

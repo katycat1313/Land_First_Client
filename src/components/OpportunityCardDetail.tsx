@@ -5,7 +5,7 @@ import {
   Layers, Lightbulb, ShieldAlert, Award, Calendar, RefreshCw, 
   Flame, Gauge, DollarSign, PenTool, ClipboardList, HelpCircle,
   MessageSquare, Send, Mail, User, ArrowUp, ArrowDown, Share2, Bookmark,
-  Camera, Image, Upload
+  Camera, Image, Upload, PhoneCall
 } from "lucide-react";
 import { User as FirebaseUser } from "firebase/auth";
 import { fetchGmailThread, sendGmailEmail } from "../utils/gmailApi";
@@ -19,6 +19,7 @@ interface OpportunityCardDetailProps {
   gmailToken: string | null;
   onGmailLogin: () => Promise<void>;
   onGmailLogout: () => Promise<void>;
+  onStartCallAssist: (opportunity: Opportunity) => Promise<void>;
 }
 
 export default function OpportunityCardDetail({ 
@@ -29,7 +30,8 @@ export default function OpportunityCardDetail({
   gmailUser,
   gmailToken,
   onGmailLogin,
-  onGmailLogout
+  onGmailLogout,
+  onStartCallAssist
 }: OpportunityCardDetailProps) {
   const [status, setStatus] = useState<Opportunity["status"]>(opportunity.status);
   const [notes, setNotes] = useState(opportunity.notes || "");
@@ -56,6 +58,8 @@ export default function OpportunityCardDetail({
   const [threadError, setThreadError] = useState("");
   const [quickReplyText, setQuickReplyText] = useState("");
   const [isSendingReply, setIsSendingReply] = useState(false);
+  const [isStartingCallAssist, setIsStartingCallAssist] = useState(false);
+  const [callAssistError, setCallAssistError] = useState("");
 
   // NEW: Solution Options & Pricing tab state
   const [activeLeftTab, setActiveLeftTab] = useState<'original' | 'dossier' | 'pricing'>('original');
@@ -432,6 +436,26 @@ export default function OpportunityCardDetail({
               <span>Open Thread</span>
               <ExternalLink size={13} />
             </a>
+            <button
+              onClick={async () => {
+                setIsStartingCallAssist(true);
+                setCallAssistError("");
+                try {
+                  await onStartCallAssist(opportunity);
+                } catch (error: any) {
+                  setCallAssistError(error?.message || "Could not open Live Interview Assist.");
+                } finally {
+                  setIsStartingCallAssist(false);
+                }
+              }}
+              disabled={isStartingCallAssist}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:text-white bg-emerald-900/50 hover:bg-emerald-800/70 rounded border border-emerald-700/70 transition"
+              id="open-live-call-assist-btn"
+              type="button"
+            >
+              <PhoneCall size={13} className={isStartingCallAssist ? "animate-pulse" : ""} />
+              <span>{isStartingCallAssist ? "Opening Live Assist…" : "Send to Live Call Assist"}</span>
+            </button>
             <button 
               onClick={onClose}
               className="p-1.5 hover:bg-slate-800 rounded text-slate-400 hover:text-slate-200 transition"
@@ -441,6 +465,12 @@ export default function OpportunityCardDetail({
             </button>
           </div>
         </div>
+
+        {callAssistError && (
+          <div className="px-6 py-2 text-xs text-rose-200 bg-rose-950/70 border-b border-rose-900" role="alert">
+            {callAssistError}
+          </div>
+        )}
 
         {/* Scrollable Content Splitter */}
         <div className="flex-1 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-slate-800">

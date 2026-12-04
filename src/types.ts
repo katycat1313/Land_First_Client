@@ -61,6 +61,7 @@ export interface Opportunity {
   followUpDate?: string; // ISO string or YYYY-MM-DD
   contactedDate?: string;
   contactEmail?: string;
+  contactPhone?: string;
   lastInteraction?: string;
   estimatedDealValue?: number;
 
