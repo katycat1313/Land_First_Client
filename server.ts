@@ -6669,6 +6669,70 @@ export default {
           process.env[key] = val;
         }
       }
+      // Some Worker bindings are not enumerable on the runtime env object.
+      // Copy the security-critical values by name for the Express middleware.
+      for (const key of ["APP_PASSWORD", "LIVE_ASSIST_BASE_URL", "LIVE_ASSIST_HANDOFF_API_KEY"]) {
+        const value = env[key];
+        if (typeof value === "string") process.env[key] = value;
+      }
+    }
+
+    const jsonResponse = (payload: unknown, status = 200) => new Response(JSON.stringify(payload), {
+      status,
+      headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }
+    });
+
+    // Handle these two endpoints at the Worker boundary so they read Cloudflare
+    // bindings directly instead of depending on the Express compatibility bridge.
+    if (url.pathname === "/api/auth/status" && request.method === "GET") {
+      return jsonResponse({
+        required: typeof env?.APP_PASSWORD === "string" && env.APP_PASSWORD.length > 0,
+        liveAssistHandoffReady: typeof env?.LIVE_ASSIST_BASE_URL === "string" && env.LIVE_ASSIST_BASE_URL.length > 0 &&
+          typeof env?.LIVE_ASSIST_HANDOFF_API_KEY === "string" && env.LIVE_ASSIST_HANDOFF_API_KEY.length > 0
+      });
+    }
+
+    if (url.pathname === "/api/integrations/live-assist/handoff" && request.method === "POST") {
+      const appPassword = typeof env?.APP_PASSWORD === "string" ? env.APP_PASSWORD : "";
+      if (appPassword && request.headers.get("x-app-password") !== appPassword) {
+        return jsonResponse({ error: "Unauthorized" }, 401);
+      }
+
+      const baseUrl = typeof env?.LIVE_ASSIST_BASE_URL === "string" ? env.LIVE_ASSIST_BASE_URL.trim() : "";
+      const apiKey = typeof env?.LIVE_ASSIST_HANDOFF_API_KEY === "string" ? env.LIVE_ASSIST_HANDOFF_API_KEY : "";
+      if (!baseUrl || !apiKey) {
+        return jsonResponse({ error: "Live Assist handoff is not configured on the server yet." }, 503);
+      }
+
+      let prospect: any;
+      try {
+        prospect = (await request.json() as any)?.prospect;
+      } catch {
+        return jsonResponse({ error: "A prospect call brief is required." }, 400);
+      }
+      if (!prospect || typeof prospect !== "object" || typeof prospect.targetName !== "string" || !prospect.targetName.trim()) {
+        return jsonResponse({ error: "A prospect call brief is required." }, 400);
+      }
+
+      try {
+        const handoffEndpoint = new URL("/api/integrations/land-first/handoff", baseUrl).toString();
+        const upstream = await fetchWithRetry(handoffEndpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Authorization": `Bearer ${apiKey}` },
+          body: JSON.stringify({ prospect }),
+          signal: AbortSignal.timeout(60000)
+        }, 0);
+        const data = await upstream.json() as { token?: string; error?: string };
+        if (!upstream.ok || !data.token) {
+          return jsonResponse({ error: data.error || "Live Assist rejected the call handoff." }, upstream.status);
+        }
+        const launchUrl = new URL("/", baseUrl);
+        launchUrl.searchParams.set("handoff", data.token);
+        return jsonResponse({ handoffUrl: launchUrl.toString() }, 201);
+      } catch (error: any) {
+        console.error("Live Assist handoff failed:", error?.message || error);
+        return jsonResponse({ error: "Could not reach Live Interview Assist. Check its URL and service status." }, 502);
+      }
     }
 
     // Trigger asynchronous Supabase database sync on boot (first request inside isolate)
