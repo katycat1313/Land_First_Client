@@ -5,12 +5,12 @@ export interface SolutionOption {
   type: 'automation' | 'mvp' | 'integration' | 'consulting' | 'custom' | 'saas';
   description: string;
   techStackSuggested: string;
-  oneTimeFee: number; // e.g. 1500 for a build charge
-  subscriptionFee: number; // e.g. 49/mo
-  consultingFee: number; // e.g. 150/hr or 500/mo retainer
-  timeToBuild: string; // e.g., "3 days", "2 weeks"
+  oneTimeFee: number | null;
+  subscriptionFee: number | null;
+  consultingFee: number | null;
+  timeToBuild: string;
   difficulty: 'Easy' | 'Medium' | 'Hard';
-  feasibilityScore: number; // 0-100
+  feasibilityScore: number | null;
   pros: string[];
   cons: string[];
 }
@@ -87,7 +87,7 @@ export interface Opportunity {
     sent: boolean;
   }[];
 
-  // Multi-option solution paths & detailed billing estimates (one-time build fee, subscription, etc.)
+  // Discussion concepts. Pricing and delivery estimates require verified owner input.
   solutionOptions?: SolutionOption[];
   fullPostText?: string;
 

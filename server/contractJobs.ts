@@ -1,4 +1,4 @@
-import { cleanHtmlAndCdata, MAX_POST_AGE_MS, scrapeHackerNewsComments, scrapeRedditPublicJSON, createSubrequestBudget } from "./scrapers";
+import { cleanHtmlAndCdata, MAX_POST_AGE_MS, scrapeHackerNewsComments, createSubrequestBudget } from "./scrapers";
 
 export type ContractWorkSignal = {
   id: string;
@@ -93,49 +93,14 @@ async function scanHackerNews(): Promise<SourceResult> {
   }
 }
 
-async function scanReddit(): Promise<SourceResult> {
-  const source = "Reddit";
-  const cached = getCached(source);
-  if (cached) return { source, jobs: cached };
-  try {
-    const budget = createSubrequestBudget(8);
-    const posts = await scrapeRedditPublicJSON(
-      "",
-      "Contract Software Development",
-      ["freelance developer", "contract software developer"],
-      budget
-    );
-    const jobs = posts.flatMap((post: any) => {
-      const text = String(post.text || "");
-      const timestamp = Number(post.timestamp);
-      if (!isFresh(timestamp) || !contractTerms.test(text) || !developerTerms.test(text) || !hiringTerms.test(text)) return [];
-      return [normalizeJob({
-        id: post.id,
-        title: post.title || "Contract software development opportunity",
-        company: post.author || "See original Reddit post",
-        source,
-        sourceUrl: post.sourceUrl,
-        applicationUrl: post.sourceUrl,
-        postedAt: new Date(timestamp).toISOString(),
-        employmentType: "Contract / freelance (from post text)",
-        location: "See original post",
-        description: text
-      })];
-    });
-    setCached(source, jobs);
-    return { source, jobs };
-  } catch (error: any) {
-    return { source, jobs: [], error: error?.message || "Reddit scan failed." };
-  }
-}
-
 async function scanRemoteOk(): Promise<SourceResult> {
   const source = "Remote OK";
   const cached = getCached(source);
   if (cached) return { source, jobs: cached };
   try {
     const response = await fetch("https://remoteok.com/api", {
-      headers: { "Accept": "application/json", "User-Agent": "LandFirstClient/1.0" }
+      headers: { "Accept": "application/json", "User-Agent": "LandFirstClient/1.0" },
+      signal: AbortSignal.timeout(8_000)
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data: any = await response.json();
@@ -172,7 +137,8 @@ async function scanHimalayas(): Promise<SourceResult> {
   try {
     const params = new URLSearchParams({ q: "developer", employment_type: "Contractor,Temporary", sort: "recent", page: "1" });
     const response = await fetch(`https://himalayas.app/jobs/api/search?${params}`, {
-      headers: { "Accept": "application/json", "User-Agent": "LandFirstClient/1.0" }
+      headers: { "Accept": "application/json", "User-Agent": "LandFirstClient/1.0" },
+      signal: AbortSignal.timeout(8_000)
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data: any = await response.json();
@@ -215,7 +181,8 @@ async function scanRemotive(): Promise<SourceResult> {
   try {
     const params = new URLSearchParams({ category: "software-dev", limit: "100" });
     const response = await fetch(`https://remotive.com/api/remote-jobs?${params}`, {
-      headers: { "Accept": "application/json", "User-Agent": "LandFirstClient/1.0" }
+      headers: { "Accept": "application/json", "User-Agent": "LandFirstClient/1.0" },
+      signal: AbortSignal.timeout(8_000)
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data: any = await response.json();
@@ -287,9 +254,9 @@ function toOpportunity(job: ContractWorkSignal) {
 }
 
 export async function discoverContractWork(filters: { query?: string; location?: string } = {}) {
-  const scans = await Promise.allSettled([scanHackerNews(), scanReddit(), scanRemoteOk(), scanHimalayas(), scanRemotive()]);
+  const scans = await Promise.allSettled([scanHackerNews(), scanRemoteOk(), scanHimalayas(), scanRemotive()]);
   const sourceResults: SourceResult[] = scans.map((result, index) => {
-    const source = ["Hacker News", "Reddit", "Remote OK", "Himalayas", "Remotive"][index];
+    const source = ["Hacker News", "Remote OK", "Himalayas", "Remotive"][index];
     return result.status === "fulfilled" ? result.value : { source, jobs: [], error: String(result.reason || "Source scan failed.") };
   });
   const seen = new Set<string>();

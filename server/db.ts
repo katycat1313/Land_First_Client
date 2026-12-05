@@ -2,6 +2,7 @@ import path from "path";
 import fs from "fs";
 import { createClient } from "@supabase/supabase-js";
 import dotenv from "dotenv";
+import { getFallbackSolutionOptions } from "../src/utils/solutionOptions";
 
 dotenv.config();
 
@@ -65,8 +66,11 @@ export const SOCIAL_CAMPAIGNS_FILE = path.join(DB_DIR, "social-campaigns.json");
 let _supabaseInstance: any = null;
 export function getSupabase() {
   if (_supabaseInstance) return _supabaseInstance;
-  const url = process.env.SUPABASE_URL || (process.env.SUPABASE_PROJECT_ID ? `https://${process.env.SUPABASE_PROJECT_ID}.supabase.co` : null);
-  const key = process.env.SUPABASE_API_KEY || process.env.SUPABASE_KEY;
+  const workerEnv = (globalThis as any).__workerEnv || {};
+  const env = (name: string) => process.env[name] || (typeof workerEnv[name] === "string" ? workerEnv[name] : undefined);
+  const projectId = env("SUPABASE_PROJECT_ID");
+  const url = env("SUPABASE_URL") || (projectId ? `https://${projectId}.supabase.co` : null);
+  const key = env("SUPABASE_API_KEY") || env("SUPABASE_KEY");
   if (url && key) {
     _supabaseInstance = createClient(url, key, {
       auth: { persistSession: false }
@@ -118,82 +122,7 @@ export function saveToMemoryAndBackup(filePath: string, content: string): void {
 // Real backup items for organic restoration (Strictly authentic empty array)
 export const realHistoricalBackupPosts: any[] = [];
 
-export const getFallbackSolutionOptions = (opp: any): any[] => {
-  const isHighPain = opp.painLevel === "High";
-  const baseScore = opp.opportunityScore || 80;
-
-  return [
-    {
-      id: `${opp.id}-opt-1`,
-      rank: 1,
-      title: "⚡ Custom Dedicated MVP (One-Time Build + Maintenance Combo)",
-      type: "custom",
-      description: `A custom-tailored, private application built precisely for their workflow: ${opp.possibleSolution || "streamlined automation"}. Great for solving localized legacy problems without forcing them to conform to generic software constraints.`,
-      techStackSuggested: "React, Node.js, Tailwind, SQLite/Supabase, Gemini API",
-      oneTimeFee: isHighPain ? 2500 : 1200,
-      subscriptionFee: isHighPain ? 99 : 49,
-      consultingFee: 0,
-      timeToBuild: "7-10 days",
-      difficulty: opp.difficulty || "Medium",
-      feasibilityScore: Math.min(95, Math.max(40, baseScore + 5)),
-      pros: [
-        "100% custom-built for their exact EHR, folder templates, or spreadsheet structures",
-        "No redundant generic features to overwhelm their staff",
-        "High security with optional local-only databases"
-      ],
-      cons: [
-        "Upfront development investment required",
-        "Requires maintenance for custom servers if not hosting serverless"
-      ]
-    },
-    {
-      id: `${opp.id}-opt-2`,
-      rank: 2,
-      title: "🛰️ Multi-User Product Platform (SaaS / Subscription Only)",
-      type: "saas",
-      description: `A standard multi-tenant subscription software for the ${opp.industry || "general"} market. Solve this recurring headache with zero upfront fees. Best if thousands of other small operators face this exact same bottleneck.`,
-      techStackSuggested: "Next.js, Prisma, PostgreSQL, Stripe API for automated billing",
-      oneTimeFee: 0,
-      subscriptionFee: isHighPain ? 149 : 79,
-      consultingFee: 0,
-      timeToBuild: "14-20 days",
-      difficulty: "Hard",
-      feasibilityScore: Math.min(95, Math.max(35, baseScore - 10)),
-      pros: [
-        "Zero setup cost or initial budget barrier",
-        "Instant registration and ready to run in minutes",
-        "Continuous product updates and feature rollouts at no extra cost"
-      ],
-      cons: [
-        "Cannot support deep, hyper-specific custom modifications for a single office",
-        "The customer must adjust their documents or workflows to fit the SaaS templates"
-      ]
-    },
-    {
-      id: `${opp.id}-opt-3`,
-      rank: 3,
-      title: "🤝 Done-With-You Consulting & Low-Code Orchestration (Monthly Retainer Combo)",
-      type: "consulting",
-      description: "Fast setup connecting their existing software (e.g. Google Drive, Zapier, Make.com) and creating personalized automated pipelines. We handle configuration, staff training, and ongoing monthly optimization.",
-      techStackSuggested: "Zapier / Make.com, Airtable, Google Workspace, custom scripts",
-      oneTimeFee: 400,
-      subscriptionFee: 29,
-      consultingFee: isHighPain ? 200 : 120,
-      timeToBuild: "2-4 days",
-      difficulty: "Easy",
-      feasibilityScore: Math.min(95, Math.max(45, baseScore + 15)),
-      pros: [
-        "Extremely fast to launch (often live within 72 hours)",
-        "Leverages their current tool stack with zero code complexity",
-        "Includes active training for their clinic/firm administrators"
-      ],
-      cons: [
-        "Relies heavily on third-party pricing (Zapier/Make task usage fees)",
-        "Low-code flows are prone to breakage if external SaaS interfaces change"
-      ]
-    }
-  ];
-};
+export { getFallbackSolutionOptions };
 
 // Domain-Specific load/save functions
 export const loadOpportunities = (): any[] => {
@@ -261,7 +190,7 @@ export const saveOpportunities = (data: any[]) => {
 };
 
 export const defaultBotConfig = {
-  schedulerEnabled: true,
+  schedulerEnabled: false,
   schedulerIntervalMinutes: 60,
   emailAlertsEnabled: false,
   alertRecipientEmail: process.env.ALERT_RECIPIENT_EMAIL || "upscaleyourbusiness.wv@gmail.com",
@@ -270,28 +199,15 @@ export const defaultBotConfig = {
     {
       platformId: "hn",
       platformName: "Hacker News",
-      isEnabled: true,
+      isEnabled: false,
       scanFrequencyMinutes: 60,
       strategy: "scout",
       targets: []
     },
     {
-      platformId: "reddit",
-      platformName: "Reddit",
-      isEnabled: true,
-      scanFrequencyMinutes: 30,
-      strategy: "targeted",
-      targets: [
-        { id: "reddit-1", name: "r/smallbusiness", urlOrPath: "smallbusiness", isEnabled: true },
-        { id: "reddit-2", name: "r/sweatystartup", urlOrPath: "sweatystartup", isEnabled: true },
-        { id: "reddit-3", name: "r/construction", urlOrPath: "construction", isEnabled: true },
-        { id: "reddit-4", name: "r/bookkeeping", urlOrPath: "bookkeeping", isEnabled: false }
-      ]
-    },
-    {
       platformId: "discourse",
       platformName: "Discourse & Operations Forums",
-      isEnabled: true,
+      isEnabled: false,
       scanFrequencyMinutes: 60,
       strategy: "targeted",
       targets: [
@@ -317,7 +233,7 @@ export const defaultBotConfig = {
     {
       platformId: "quora",
       platformName: "Quora Topics",
-      isEnabled: true,
+      isEnabled: false,
       scanFrequencyMinutes: 60,
       strategy: "scout",
       targets: [
@@ -337,6 +253,9 @@ export const loadBotConfig = (): any => {
     config = {};
   }
   if (config && Array.isArray(config.platforms)) {
+    // Reddit's Data API requires a separate agreement for commercial use.
+    // Remove legacy Reddit entries so old saved config cannot re-enable scraping.
+    config.platforms = config.platforms.filter((platform: any) => platform.platformId !== "reddit");
     for (const defaultPlat of defaultBotConfig.platforms) {
       const existingPlat = config.platforms.find((p: any) => p.platformId === defaultPlat.platformId);
       if (!existingPlat) {
@@ -428,6 +347,7 @@ export async function syncToSupabase(filePath: string, content: string) {
           last_interaction: o.lastInteraction || null,
           last_reply: o.lastReply || null,
           contact_email: o.contactEmail || null,
+          contact_phone: o.contactPhone || null,
           estimated_deal_value: o.estimatedDealValue || null,
           company_research: o.companyResearch || {},
           solution_options: o.solutionOptions || [],
@@ -462,7 +382,7 @@ export async function syncToSupabase(filePath: string, content: string) {
     } else if (filePath === BOT_CONFIG_FILE) {
       const dbConfig = {
         id: "singleton",
-        scheduler_enabled: data.schedulerEnabled ?? true,
+        scheduler_enabled: data.schedulerEnabled ?? false,
         scheduler_interval_minutes: data.schedulerIntervalMinutes ?? 60,
         email_alerts_enabled: data.emailAlertsEnabled ?? false,
         alert_recipient_email: data.alertRecipientEmail || "upscaleyourbusiness.wv@gmail.com",
@@ -564,6 +484,7 @@ export async function syncSupabaseOnStartup() {
         lastInteraction: o.last_interaction,
         lastReply: o.last_reply,
         contactEmail: o.contact_email,
+        contactPhone: o.contact_phone,
         estimatedDealValue: o.estimated_deal_value,
         companyResearch: o.company_research || {},
         solutionOptions: o.solution_options || [],

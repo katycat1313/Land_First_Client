@@ -43,9 +43,11 @@ export default function PublicLandingView({
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [formIndustry, setFormIndustry] = useState("HVAC & Home Services");
-  const [monthlyDealVal, setMonthlyDealVal] = useState("$1,000 - $3,000");
+  const [monthlyDealVal, setMonthlyDealVal] = useState("Not provided");
   const [primaryBottleneck, setPrimaryBottleneck] = useState("");
   const [notes, setNotes] = useState("");
+  const [contactConsent, setContactConsent] = useState(false);
+  const [websiteTrap, setWebsiteTrap] = useState("");
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitSuccess, setSubmitSuccess] = useState<any | null>(null);
@@ -72,11 +74,11 @@ export default function PublicLandingView({
   // Calculations
   const monthlyMissedLeads = missedPerWeek * 4.33;
   const convertedLeads = monthlyMissedLeads * (closeRate / 100);
-  const monthlyLostRevenue = Math.round(convertedLeads * ticketSize);
-  const annualLostRevenue = monthlyLostRevenue * 12;
+  const illustrativeMonthlyValue = Math.round(convertedLeads * ticketSize);
+  const illustrativeAnnualValue = illustrativeMonthlyValue * 12;
 
   const handlePreFillForm = () => {
-    const calcSummary = `We are missing approx ${missedPerWeek} calls/inquiries per week in our ${industry} business. Our average job size is ~$${ticketSize}. We estimate losing ~$${monthlyLostRevenue.toLocaleString()}/month in missed deals.`;
+    const calcSummary = `Calculator illustration only — assumptions: ${missedPerWeek} missed calls/inquiries per week, $${ticketSize} average ticket, and ${closeRate}% estimated conversion. The model estimates a potential monthly value of $${illustrativeMonthlyValue.toLocaleString()}; this is not a measured loss or verified business result.`;
     setPrimaryBottleneck(calcSummary);
     const formElement = document.getElementById("audit-form");
     if (formElement) {
@@ -86,8 +88,8 @@ export default function PublicLandingView({
 
   const handleSubmitAudit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!businessName.trim() && !email.trim() && !phone.trim() && !primaryBottleneck.trim()) {
-      setSubmitError("Please fill out your business name, contact info, or bottleneck description.");
+    if (!businessName.trim() || !contactName.trim() || (!email.trim() && !phone.trim()) || !primaryBottleneck.trim() || !contactConsent) {
+      setSubmitError("Please complete the required fields, provide an email or phone number, and confirm the contact notice.");
       return;
     }
 
@@ -105,8 +107,10 @@ export default function PublicLandingView({
           phone,
           industry: formIndustry,
           monthlyDealValue: monthlyDealVal,
-          primaryBottleneck: primaryBottleneck || `Estimated $${monthlyLostRevenue.toLocaleString()}/mo in missed inquiries`,
-          notes
+          primaryBottleneck,
+          notes,
+          consent: contactConsent,
+          website: websiteTrap
         })
       });
 
@@ -207,20 +211,20 @@ export default function PublicLandingView({
           {/* Quick Metrics Banner */}
           <div className="mt-10 grid grid-cols-2 sm:grid-cols-4 gap-4 max-w-4xl mx-auto text-left">
             <div className="p-4 rounded-xl bg-slate-900/80 border border-slate-800 shadow-sm">
-              <div className="text-amber-400 font-bold text-xl sm:text-2xl">$15,000+</div>
-              <div className="text-xs text-slate-400 mt-0.5">Avg. Monthly Missed Income</div>
+              <div className="text-amber-400 font-bold text-xl sm:text-2xl">Workflow</div>
+              <div className="text-xs text-slate-400 mt-0.5">First, understand the bottleneck</div>
             </div>
             <div className="p-4 rounded-xl bg-slate-900/80 border border-slate-800 shadow-sm">
-              <div className="text-emerald-400 font-bold text-xl sm:text-2xl">&lt; 5 Seconds</div>
-              <div className="text-xs text-slate-400 mt-0.5">Instant AI Text Recapture</div>
+              <div className="text-emerald-400 font-bold text-xl sm:text-2xl">Practical</div>
+              <div className="text-xs text-slate-400 mt-0.5">Solutions scoped to your workflow</div>
             </div>
             <div className="p-4 rounded-xl bg-slate-900/80 border border-slate-800 shadow-sm">
-              <div className="text-cyan-400 font-bold text-xl sm:text-2xl">24/7 / 365</div>
-              <div className="text-xs text-slate-400 mt-0.5">Autonomous Lead Nurturing</div>
+              <div className="text-cyan-400 font-bold text-xl sm:text-2xl">Human-led</div>
+              <div className="text-xs text-slate-400 mt-0.5">Review before implementation</div>
             </div>
             <div className="p-4 rounded-xl bg-slate-900/80 border border-slate-800 shadow-sm">
-              <div className="text-purple-400 font-bold text-xl sm:text-2xl">0 Extra Apps</div>
-              <div className="text-xs text-slate-400 mt-0.5">Hooks into Existing Phone</div>
+              <div className="text-purple-400 font-bold text-xl sm:text-2xl">Your stack</div>
+              <div className="text-xs text-slate-400 mt-0.5">Integration needs scoped together</div>
             </div>
           </div>
 
@@ -249,10 +253,10 @@ export default function PublicLandingView({
               Interactive ROI Estimator
             </span>
             <h2 className="text-2xl sm:text-4xl font-extrabold text-white mt-3">
-              How Much Revenue Are You Missing Each Month?
+              Estimate a Potential Revenue Opportunity
             </h2>
             <p className="text-slate-400 text-sm mt-2 max-w-2xl mx-auto">
-              Select your industry and estimated ticket size to see how much income is slipping through the cracks from missed calls and delayed responses.
+              Adjust the assumptions to see an illustrative estimate. This is not a measurement of actual missed revenue or a forecast.
             </p>
           </div>
 
@@ -327,7 +331,7 @@ export default function PublicLandingView({
                   onChange={(e) => setCloseRate(Number(e.target.value))}
                   className="w-full accent-amber-500 bg-slate-950 h-2 rounded-lg cursor-pointer"
                 />
-                <p className="text-[11px] text-slate-500 mt-1">Industry benchmark for instant SMS text-back: 30% - 45%</p>
+                <p className="text-[11px] text-slate-500 mt-1">Illustrative model only. Actual results depend on lead volume, response rates, close rates, and implementation.</p>
               </div>
             </div>
 
@@ -336,16 +340,16 @@ export default function PublicLandingView({
               <div>
                 <div className="flex items-center gap-2 text-xs font-bold text-amber-400 uppercase tracking-wide">
                   <AlertCircle className="w-4 h-4 text-amber-400" />
-                  Estimated Monthly Leakage
+                  Illustrative Gross Ticket Value
                 </div>
 
-                <div className="mt-4 text-4xl sm:text-5xl font-black text-rose-400 font-mono tracking-tight">
-                  -${monthlyLostRevenue.toLocaleString()}
-                  <span className="text-sm font-normal text-slate-400 font-sans ml-2">/ month</span>
+                <div className="mt-4 text-4xl sm:text-5xl font-black text-emerald-400 font-mono tracking-tight">
+                  ${illustrativeMonthlyValue.toLocaleString()}
+                  <span className="text-sm font-normal text-slate-400 font-sans ml-2">/ illustrative month</span>
                 </div>
 
                 <div className="mt-2 text-sm text-slate-400">
-                  That's over <span className="text-rose-300 font-bold font-mono">${annualLostRevenue.toLocaleString()}</span> lost every single year to uncaptured leads!
+                  Under these assumptions, the annual illustrative amount is <span className="text-rose-300 font-bold font-mono">${illustrativeAnnualValue.toLocaleString()}</span>. Actual results may differ.
                 </div>
 
                 <div className="mt-6 pt-6 border-t border-slate-800 space-y-3 text-xs text-slate-300">
@@ -357,9 +361,9 @@ export default function PublicLandingView({
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="flex items-center gap-1.5 text-slate-400">
-                      <Zap className="w-3.5 h-3.5 text-emerald-400" /> Recoupable deals with AI:
+                      <Zap className="w-3.5 h-3.5 text-emerald-400" /> Potential conversions at selected rate:
                     </span>
-                    <span className="font-mono font-semibold text-emerald-400">{convertedLeads.toFixed(1)} closed clients</span>
+                    <span className="font-mono font-semibold text-emerald-400">{convertedLeads.toFixed(1)} potential conversions</span>
                   </div>
                 </div>
               </div>
@@ -370,9 +374,9 @@ export default function PublicLandingView({
                   className="w-full py-3.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-slate-950 font-extrabold text-sm shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2 transition-all"
                 >
                   <Sparkles className="w-4 h-4 fill-slate-950" />
-                  Claim This Recouped Income
+                  Discuss My Workflow
                 </button>
-                <p className="text-[11px] text-center text-slate-500 mt-2">P.A.C. will build a custom lead recapture strategy for your business.</p>
+                <p className="text-[11px] text-center text-slate-500 mt-2">Calculator output is illustrative, not a forecast or guarantee.</p>
               </div>
             </div>
           </div>
@@ -384,13 +388,13 @@ export default function PublicLandingView({
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center mb-16">
             <span className="text-xs font-semibold text-amber-400 uppercase tracking-wider px-2.5 py-1 rounded bg-amber-500/10 border border-amber-500/20">
-              Our Core AI Offerings
+              Possible Services
             </span>
             <h2 className="text-3xl sm:text-4xl font-extrabold text-white mt-3">
-              Custom AI & Automation Built for Growing Businesses
+              AI & Automation Services, Scoped to Your Business
             </h2>
             <p className="text-slate-400 text-base mt-2 max-w-2xl mx-auto">
-              We implement AI in every way your business needs—from 24/7 phone/SMS receptionists and custom web apps to automated CRM pipelines, internal tools, and AI workflows.
+              We discuss the workflow first, then scope the required tools, integrations, delivery timeline, and ongoing support before any implementation begins.
             </p>
           </div>
 
@@ -401,10 +405,10 @@ export default function PublicLandingView({
                 <PhoneCall className="w-6 h-6" />
               </div>
               <h3 className="text-xl font-bold text-white mb-2">
-                1. Missed Call Instant SMS Text-Back
+                1. Missed-Call Response Workflow
               </h3>
               <p className="text-slate-300 text-sm leading-relaxed mb-4">
-                When you're busy working, on a roof, or with a client, missed calls automatically trigger an instant, human-like SMS response in under 5 seconds.
+                A custom workflow can notify your team or draft a text response when a call is missed. Carrier, phone-system, consent, and integration requirements must be reviewed before launch.
               </p>
               <ul className="space-y-2 text-xs text-slate-400">
                 <li className="flex items-center gap-2">
@@ -425,10 +429,10 @@ export default function PublicLandingView({
                 <Calendar className="w-6 h-6" />
               </div>
               <h3 className="text-xl font-bold text-white mb-2">
-                2. 24/7 AI Lead Nurturing & Scheduling
+                2. AI-Assisted Follow-Up & Scheduling
               </h3>
               <p className="text-slate-300 text-sm leading-relaxed mb-4">
-                An AI receptionist that works non-stop across text, web chat, and messaging platforms to answer common questions and book appointments.
+                A scoped assistant can help answer routine questions and coordinate appointments through supported channels, with human review and clear escalation rules.
               </p>
               <ul className="space-y-2 text-xs text-slate-400">
                 <li className="flex items-center gap-2">
@@ -499,13 +503,13 @@ export default function PublicLandingView({
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
           <div className="text-center mb-10">
             <span className="text-xs font-semibold text-emerald-400 uppercase tracking-wider px-2.5 py-1 rounded bg-emerald-500/10 border border-emerald-500/20">
-              Free AI Revenue Audit
+              Free Workflow Review Request
             </span>
             <h2 className="text-3xl sm:text-4xl font-extrabold text-white mt-3">
-              Request Your Custom Revenue Recovery Plan
+              Request a Workflow Review
             </h2>
             <p className="text-slate-400 text-sm mt-2 max-w-xl mx-auto">
-              Fill out the form below. P.A.C. will evaluate your current workflow bottleneck and generate a tailored strategy to capture missed revenue.
+              Tell us about the workflow challenge. We will review your request and follow up to discuss possible next steps.
             </p>
           </div>
 
@@ -516,9 +520,9 @@ export default function PublicLandingView({
                   <CheckCircle2 className="w-10 h-10" />
                 </div>
                 <div>
-                  <h3 className="text-2xl font-extrabold text-white">Audit Request Received!</h3>
+                  <h3 className="text-2xl font-extrabold text-white">Request Received</h3>
                   <p className="text-slate-300 text-sm mt-2 max-w-md mx-auto">
-                    P.A.C. is analyzing your business profile for <span className="text-amber-400 font-semibold">{submitSuccess.opportunity?.authorName || businessName}</span>.
+                    Thanks, {contactName || "we received your request"}. We will review the details and follow up using the contact information you provided.
                   </p>
                 </div>
 
@@ -528,7 +532,7 @@ export default function PublicLandingView({
                     <span className="font-mono text-amber-400">{submitSuccess.leadId}</span>
                   </div>
                   <div className="pt-2 border-t border-slate-800 text-[11px] text-slate-400">
-                    We will send your custom revenue recovery overview directly to <span className="text-white font-medium">{email || phone || "your contact handle"}</span>.
+                    This is a request for follow-up, not an automated audit or a guarantee of recovered revenue.
                   </div>
                 </div>
 
@@ -541,6 +545,7 @@ export default function PublicLandingView({
                     setPhone("");
                     setPrimaryBottleneck("");
                     setNotes("");
+                    setContactConsent(false);
                   }}
                   className="px-6 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold border border-slate-700 transition-all"
                 >
@@ -555,6 +560,11 @@ export default function PublicLandingView({
                     <span>{submitError}</span>
                   </div>
                 )}
+
+                <div className="sr-only" aria-hidden="true">
+                  <label htmlFor="website-confirmation">Leave this field blank</label>
+                  <input id="website-confirmation" tabIndex={-1} autoComplete="off" value={websiteTrap} onChange={(e) => setWebsiteTrap(e.target.value)} />
+                </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                   <div>
@@ -573,10 +583,11 @@ export default function PublicLandingView({
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                      Your Name / Owner
+                      Your Name / Owner <span className="text-rose-400">*</span>
                     </label>
                     <input
                       type="text"
+                      required
                       placeholder="e.g. Mike Richardson"
                       value={contactName}
                       onChange={(e) => setContactName(e.target.value)}
@@ -588,7 +599,7 @@ export default function PublicLandingView({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                   <div>
                     <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                      Email Address
+                      Email Address (or phone below)
                     </label>
                     <input
                       type="email"
@@ -601,7 +612,7 @@ export default function PublicLandingView({
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                      Phone Number or Telegram Handle
+                      Phone Number (or email above)
                     </label>
                     <input
                       type="text"
@@ -641,6 +652,7 @@ export default function PublicLandingView({
                       onChange={(e) => setMonthlyDealVal(e.target.value)}
                       className="w-full bg-slate-900 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
                     >
+                      <option value="Not provided">Prefer not to estimate</option>
                       <option value="$500 - $1,000">$500 - $1,000</option>
                       <option value="$1,000 - $3,000">$1,000 - $3,000</option>
                       <option value="$3,000 - $7,000">$3,000 - $7,000</option>
@@ -654,7 +666,7 @@ export default function PublicLandingView({
                     What problems or challenges is your business facing right now? <span className="text-rose-400">*</span>
                   </label>
                   <p className="text-[11px] text-slate-400 mb-2">
-                    Tell us what's slowing you down or where you're losing sales. We'll figure out the best AI fix to get that money back in your pocket!
+                    Tell us what's slowing you down or where you may be losing sales. We'll review the details and discuss possible next steps.
                   </p>
                   <textarea
                     rows={3}
@@ -687,19 +699,20 @@ export default function PublicLandingView({
                   {isSubmitting ? (
                     <>
                       <div className="w-4 h-4 border-2 border-slate-950 border-t-transparent rounded-full animate-spin" />
-                      <span>P.A.C. is Analyzing Your Request...</span>
+                    <span>Submitting Request...</span>
                     </>
                   ) : (
                     <>
                       <Sparkles className="w-4 h-4 fill-slate-950" />
-                      <span>Send to P.A.C. for Instant AI Audit</span>
+                      <span>Submit Request</span>
                     </>
                   )}
                 </button>
 
-                <p className="text-[11px] text-center text-slate-500">
-                  🔒 Your information is 100% confidential. No spam, ever.
-                </p>
+                <label className="flex items-start gap-2 text-[11px] text-slate-400 leading-relaxed">
+                  <input type="checkbox" required checked={contactConsent} onChange={(e) => setContactConsent(e.target.checked)} className="mt-0.5 accent-emerald-500" />
+                  <span>I am asking to be contacted about this request using the email or phone number I provided. Submitting does not sign me up for automated marketing calls or texts. See our <a className="text-emerald-400 underline" href="/privacy">Privacy Notice</a> and <a className="text-emerald-400 underline" href="/terms">Terms</a>.</span>
+                </label>
               </form>
             )}
           </div>
@@ -713,6 +726,8 @@ export default function PublicLandingView({
             &copy; {new Date().getFullYear()} MissedRevenue.org — Opportunity Engine & AI Lead Recapture.
           </div>
           <div className="flex items-center gap-4">
+            <a className="text-slate-400 hover:text-amber-400" href="/privacy">Privacy</a>
+            <a className="text-slate-400 hover:text-amber-400" href="/terms">Terms</a>
             <button
               onClick={isUnlocked ? onSwitchToDashboard : onOpenFounderLogin}
               className="text-slate-400 hover:text-amber-400 transition-colors flex items-center gap-1"

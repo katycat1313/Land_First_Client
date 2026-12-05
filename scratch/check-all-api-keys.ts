@@ -200,29 +200,6 @@ async function checkOpenAI() {
   }
 }
 
-// 8. Check Stripe
-async function checkStripe() {
-  const apiKey = process.env.STRIPE_SECRET_KEY;
-  if (!apiKey) {
-    results.push({ service: "Stripe Payments", keyName: "STRIPE_SECRET_KEY", status: "MISSING", details: "Stripe key not configured." });
-    return;
-  }
-  const start = Date.now();
-  try {
-    const res = await fetch("https://api.stripe.com/v1/balance", {
-      headers: { "Authorization": `Bearer ${apiKey}` }
-    });
-    const latencyMs = Date.now() - start;
-    if (res.ok) {
-      results.push({ service: "Stripe Payments", keyName: "STRIPE_SECRET_KEY", status: "VALID", latencyMs, details: "Stripe API key is active and connected." });
-    } else {
-      results.push({ service: "Stripe Payments", keyName: "STRIPE_SECRET_KEY", status: "INVALID", latencyMs, details: `HTTP ${res.status}: Invalid Stripe key` });
-    }
-  } catch (err: any) {
-    results.push({ service: "Stripe Payments", keyName: "STRIPE_SECRET_KEY", status: "INVALID", latencyMs: Date.now() - start, details: err.message });
-  }
-}
-
 async function runAllChecks() {
   console.log("==================================================");
   console.log("🔍 RUNNING FULL API KEY & INTEGRATION HEALTH CHECK");
@@ -235,8 +212,7 @@ async function runAllChecks() {
     checkTelegram(),
     checkFirecrawl(),
     checkMailgun(),
-    checkOpenAI(),
-    checkStripe()
+    checkOpenAI()
   ]);
 
   console.log("\n==================================================");
