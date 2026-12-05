@@ -1580,8 +1580,7 @@ export default function PacOverlay({
       });
     }
 
-    const apiKey = dgApiKey || (import.meta as any).env.VITE_DEEPGRAM_API_KEY;
-    if (!apiKey) {
+    if (!hasServerEnvKey) {
       setDgConnectionStatus("disconnected");
       setDgLifecycleStatus("Disconnected");
       isConnectingDgRef.current = false;
@@ -1598,22 +1597,26 @@ export default function PacOverlay({
       // 1. Fetch short-lived token from server backend
       const tokenRes = await apiFetch("/api/deepgram/token");
       if (!tokenRes.ok) {
-        throw new Error(`HTTP token request failed: ${tokenRes.status}`);
+        throw new Error(tokenData.error || `HTTP token request failed: ${tokenRes.status}`);
       }
-      const tokenData = await tokenRes.json();
-      const tempToken = tokenData.access_token;
-      if (!tempToken) {
+      const tempToken = typeof tokenData.access_token === "string" ? tokenData.access_token.trim() : "";
+      if (!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(tempToken)) {
         throw new Error("Server did not return a valid access token.");
       }
 
-      setComputerLogs(prev => [...prev, "[DEEPGRAM] Establishing direct low-latency WebSocket connection..."]);
+      setComputerLogs(prev => [...prev, "[DEEPGRAM] Connecting through the secure voice proxy..."]);
 
-      const agentId = dgAgentId || (import.meta as any).env.VITE_DEEPGRAM_AGENT_ID;
-      // Connect DIRECTLY to Deepgram's Conversational Voice Agent API
-      // NOTE: Do NOT put encoding/sample_rate/eot params in the URL — they go in the Settings JSON payload
-      const wsUrl = `wss://agent.deepgram.com/v1/agent/converse`;
-
-      const ws = new WebSocket(wsUrl, ["token", tempToken]);
+      const agentId = dgAgentId;
+      const wsUrl = new URL("/api/deepgram/ws", window.location.href);
+      wsUrl.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+      // Keep the temporary JWT protocol-safe until the same-origin proxy decodes it.
+      const encodedToken = btoa(tempToken).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(wsUrl.toString(), ["bearer", encodedToken]);
+      } catch {
+        throw new Error("Could not open the secure voice proxy connection.");
+      }
       ws.binaryType = "arraybuffer";
       dgSocketRef.current = ws;
       (window as any).__activeDgSocket = ws;
@@ -1622,26 +1625,26 @@ export default function PacOverlay({
         if (ws !== dgSocketRef.current) {
           console.log("[P.A.C. WS] Ignored open event from old WebSocket.");
           try { ws.close(); } catch (e) {}
+      const tokenData = await tokenRes.json().catch(() => ({}));
           return;
         }
-        isConnectingDgRef.current = false;
-        setDgConnectionStatus("connected");
-        setDgLifecycleStatus("Connected");
-        setComputerLogs(prev => [...prev, "[DEEPGRAM] Voice Agent connection established."]);
-
-        // Start a KeepAlive heartbeat every 3 seconds to prevent CLIENT_MESSAGE_TIMEOUT
-        keepAliveIntervalRef.current = setInterval(() => {
-          if (ws.readyState === WebSocket.OPEN) {
-            try {
-              ws.send(JSON.stringify({ type: "KeepAlive" }));
-            } catch (err) {
-              console.error("Failed to send KeepAlive to Deepgram:", err);
-            }
+        setDgConnectionStatus("connecting");
+        setDgLifecycleStatus("Waiting for Deepgram welcome...");
+        setComputerLogs(prev => [...prev, "[DEEPGRAM] WebSocket opened; waiting for the Welcome message."]);
+        handshakeTimeout = setTimeout(() => {
+          if (ws === dgSocketRef.current && !settingsApplied) {
+            setComputerLogs(prev => [...prev, "[DEEPGRAM-ERR] Voice Agent did not complete the Welcome/SettingsApplied handshake within 15 seconds."]);
+            try { ws.close(4000, "Voice Agent handshake timed out"); } catch { }
           }
-        }, 3000);
+        }, 15000);
 
         // Send initial Settings payload matching exact Deepgram Voice Agent specification
         try {
+      let pendingSettingsPayload: Record<string, any> | null = null;
+      let settingsSent = false;
+      let settingsApplied = false;
+      let micStarted = false;
+      let handshakeTimeout: ReturnType<typeof setTimeout> | null = null;
           const settingsPayload: any = {
             type: "Settings",
             audio: {

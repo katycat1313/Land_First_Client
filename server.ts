@@ -109,6 +109,27 @@ app.post("/api/integrations/live-assist/handoff", async (req, res) => {
   const baseUrl = runtimeSetting("LIVE_ASSIST_BASE_URL")?.trim();
   const apiKey = runtimeSetting("LIVE_ASSIST_HANDOFF_API_KEY");
   if (!baseUrl || !apiKey) {
+const requestRateLimits = new Map<string, { count: number; expiresAt: number }>();
+
+function allowRateLimitedRequest(req: any, scope: string, limit: number, windowMs: number): boolean {
+  const forwardedIp = req.headers?.["cf-connecting-ip"];
+  const clientIp = (typeof forwardedIp === "string" && forwardedIp) || req.ip || "unknown";
+  const key = `${scope}:${clientIp}`;
+  const now = Date.now();
+  const current = requestRateLimits.get(key);
+  if (!current || current.expiresAt <= now) {
+    requestRateLimits.set(key, { count: 1, expiresAt: now + windowMs });
+  } else {
+    if (current.count >= limit) return false;
+    current.count += 1;
+  }
+  if (requestRateLimits.size > 10_000) {
+    for (const [entryKey, entry] of requestRateLimits) {
+      if (entry.expiresAt <= now) requestRateLimits.delete(entryKey);
+    }
+  }
+  return true;
+}
     return res.status(503).json({ error: "Live Assist handoff is not configured on the server yet." });
   }
 
@@ -5490,6 +5511,11 @@ app.post("/api/pac/chat", async (req, res) => {
           .gte("scheduled_date", today).lte("scheduled_date", horizon)
           .order("scheduled_date", { ascending: true }).limit(100);
         if (error) throw error;
+function getDeepgramServerApiKey(): string {
+  // Prefer the explicitly privileged server key when both are configured. The
+  // browser only receives a short-lived usage token minted from this secret.
+  return (runtimeSetting("DEEPGRAM_ADMIN_API_KEY") || runtimeSetting("DEEPGRAM_API_KEY") || "").trim();
+}
         upcomingCalendar = (data || []).map(serializeCalendarItem);
       }
     } catch (error: any) {
@@ -5739,7 +5765,8 @@ ${JSON.stringify(computerLogs || [], null, 2)}
         }
       } catch (ollamaErr: any) {
         console.warn(`[P.A.C. Chat] Ollama attempt failed: ${ollamaErr.message}. ${llmConfig.provider === "ollama" ? "Attempting Gemini fallback..." : "Proceeding to Gemini..."}`);
-      }
+      },
+      signal: AbortSignal.timeout(10_000)
     }
 
     // Setup contents payload using standard @google/genai multi-turn conversation format
@@ -5782,7 +5809,8 @@ ${JSON.stringify(computerLogs || [], null, 2)}
           inlineData: {
             mimeType: attachment.mimeType,
             data: base64Data
-          }
+          },
+          signal: AbortSignal.timeout(10_000)
         });
       }
     }
@@ -5829,6 +5857,20 @@ ${JSON.stringify(computerLogs || [], null, 2)}
                     description: "Calendar items to create only when the user explicitly asks P.A.C. to plan or schedule work.",
                     items: {
                       type: Type.OBJECT,
+    let temporaryToken = "";
+    try {
+      temporaryToken = await createDeepgramTemporaryToken(apiKey);
+    } catch (error: any) {
+      const status = Number.isInteger(error?.status) ? error.status : 502;
+      report.step3_wsTest.error = `Temporary-token request failed (HTTP ${status}): ${error?.message || "Unknown error"}`;
+      report.step3_wsTest.closeCode = status;
+      report.step3_wsTest.closeReason = report.step3_wsTest.error;
+      report.summary = status === 403
+        ? "⚠️ Deepgram REST access works, but it denied the temporary Voice Agent token. Create/use an API key with Member or Administrator permissions, then confirm Voice Agent is enabled for this project."
+        : `⚠️ Deepgram REST access works, but temporary Voice Agent token creation failed (HTTP ${status}).`;
+      return res.json(report);
+    }
+
                       properties: {
                         itemType: { type: Type.STRING, enum: ["outreach", "follow_up", "task", "activity"] },
                         title: { type: Type.STRING },
@@ -5978,12 +6020,11 @@ Return MUST be valid JSON with keys: {"reply": "...", "solution": "..."}.
 // ==========================================
 
 
-// Helper function to auto-resolve or auto-create Deepgram Agent ID using the API key
+// Resolve the saved P.A.C. configuration only when it matches the Wade/Flux setup.
 let cachedDeepgramAgentId = "";
 
 async function getOrFetchDeepgramAgentId(apiKey: string): Promise<string> {
   if (process.env.DEEPGRAM_AGENT_ID) return process.env.DEEPGRAM_AGENT_ID;
-  if (process.env.VITE_DEEPGRAM_AGENT_ID) return process.env.VITE_DEEPGRAM_AGENT_ID;
   if (cachedDeepgramAgentId) return cachedDeepgramAgentId;
   if (!apiKey) return "";
 
@@ -5998,7 +6039,11 @@ async function getOrFetchDeepgramAgentId(apiKey: string): Promise<string> {
     if (!projectsRes.ok) return "";
 
     const projectsData = (await projectsRes.json()) as any;
-    const projects = projectsData.projects || [];
+    const allProjects = Array.isArray(projectsData.projects) ? projectsData.projects : [];
+    const configuredProjectId = process.env.DEEPGRAM_PROJECT_ID || "";
+    const projects = configuredProjectId
+      ? allProjects.filter((project: any) => (project.project_id || project.id) === configuredProjectId)
+      : allProjects;
 
     for (const project of projects) {
       const pid = project.project_id || project.id;
@@ -6015,7 +6060,14 @@ async function getOrFetchDeepgramAgentId(apiKey: string): Promise<string> {
         if (agentsRes.ok) {
           const agentsData = (await agentsRes.json()) as any;
           const agents = Array.isArray(agentsData) ? agentsData : (agentsData.agents || []);
-          const pacAgent = agents.find((a: any) => a.metadata?.title === "P.A.C. Partner Agent" || a.name === "P.A.C. Partner Agent") || agents[0];
+          const pacAgent = agents.find((agent: any) => {
+            const title = agent.metadata?.title || agent.name;
+            let config = agent.config;
+            if (typeof config === "string") {
+              try { config = JSON.parse(config); } catch { return false; }
+            }
+            return title === "P.A.C. Partner Agent" && config?.speak?.provider?.model === "flux-wade-en";
+          });
           if (pacAgent) {
             cachedDeepgramAgentId = pacAgent.agent_uuid || pacAgent.id || pacAgent.agent_id || "";
             if (cachedDeepgramAgentId) {
@@ -6030,14 +6082,62 @@ async function getOrFetchDeepgramAgentId(apiKey: string): Promise<string> {
     console.error("[SERVER-DEEPGRAM] Error while scanning existing Agent ID:", err);
   }
 
-  // Fallback to permanent default Agent ID if none set in env or resolved from projects
-  return "edb1e8de-aff3-423a-b548-f77664dc078f";
+  // Do not invent a default ID. A stale/fake ID causes Voice Agent setup to fail
+  // later with a misleading WebSocket or invalid-agent error.
+  return "";
+}
+
+async function createDeepgramTemporaryToken(apiKey: string): Promise<string> {
+  const response = await fetch("https://api.deepgram.com/v1/auth/grant", {
+    method: "POST",
+    headers: {
+      "Authorization": `Token ${apiKey}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ ttl_seconds: 60 }),
+    signal: AbortSignal.timeout(10_000)
+  });
+  const data = await response.json().catch(() => ({})) as any;
+  if (!response.ok) {
+    const detail = typeof data.err_msg === "string" ? data.err_msg : "Deepgram rejected the temporary-token request.";
+    throw Object.assign(new Error(detail), { status: response.status });
+  }
+  if (typeof data.access_token !== "string" || !data.access_token.trim()) {
+    throw new Error("Deepgram returned no temporary access token.");
+  }
+  const accessToken = data.access_token.trim();
+  if (!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(accessToken)) {
+    throw new Error("Deepgram returned a malformed temporary JWT. The browser WebSocket was not opened.");
+  }
+  return accessToken;
+}
+
+function decodeDeepgramTokenSubprotocol(protocolHeader: string | null | undefined): string {
+  if (!protocolHeader) return "";
+  const protocols = protocolHeader.split(",").map((part) => part.trim());
+  if (protocols.length !== 2 || protocols[0].toLowerCase() !== "bearer" || !/^[A-Za-z0-9_-]+$/.test(protocols[1])) {
+    return "";
+  }
+  try {
+    const base64 = protocols[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+    const token = atob(padded);
+      const clientIp = String(request.headers["cf-connecting-ip"] || request.socket.remoteAddress || "unknown");
+      if (!allowRateLimitedRequest({ headers: { "cf-connecting-ip": clientIp }, ip: clientIp }, "deepgram-websocket", 30, 60 * 60 * 1000)) {
+        socket.write("HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+    return /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token) ? token : "";
+  } catch {
+    return "";
+  }
 }
 
 app.get("/api/deepgram/config", async (req, res) => {
-  const apiKey = process.env.DEEPGRAM_API_KEY || process.env.DEEPGRAM_ADMIN_API_KEY || process.env.VITE_DEEPGRAM_API_KEY || process.env.VITE_DEEPGRAM_ADMIN_API_KEY || "";
-  let agentId = process.env.DEEPGRAM_AGENT_ID || process.env.VITE_DEEPGRAM_AGENT_ID || "";
-  const projectId = process.env.DEEPGRAM_PROJECT_ID || process.env.VITE_DEEPGRAM_PROJECT_ID || "";
+  const apiKey = getDeepgramServerApiKey();
+  let agentId = process.env.DEEPGRAM_AGENT_ID || "";
+  const projectId = process.env.DEEPGRAM_PROJECT_ID || "";
 
   if (!agentId && apiKey) {
     agentId = await getOrFetchDeepgramAgentId(apiKey);
@@ -6045,53 +6145,38 @@ app.get("/api/deepgram/config", async (req, res) => {
 
   res.json({
     hasApiKey: !!apiKey,
-    apiKeyPreview: apiKey ? `${apiKey.substring(0, 4)}...${apiKey.substring(apiKey.length - 4)}` : "",
-    apiKey: apiKey,
+    projectId,
     agentId: agentId,
   });
 });
 
 app.get("/api/deepgram/token", async (req, res) => {
-  const apiKey = process.env.DEEPGRAM_API_KEY || process.env.DEEPGRAM_ADMIN_API_KEY || process.env.VITE_DEEPGRAM_API_KEY || process.env.VITE_DEEPGRAM_ADMIN_API_KEY || "";
-  const projectId = process.env.DEEPGRAM_PROJECT_ID || process.env.VITE_DEEPGRAM_PROJECT_ID || "1add87dc-1582-4d89-9a7d-d2cee44bf542";
+  if (!allowRateLimitedRequest(req, "deepgram-temporary-token", 30, 60 * 60 * 1000)) {
+    return res.status(429).json({ error: "Voice session limit reached. Try again later." });
+  }
+  const apiKey = getDeepgramServerApiKey();
+  res.setHeader("Cache-Control", "no-store");
 
   if (!apiKey) {
     return res.status(400).json({ error: "No Deepgram API key configured on server." });
   }
 
   try {
-    // Attempt temporary key creation with 3600s TTL
-    const response = await fetch(`https://api.deepgram.com/v1/projects/${projectId}/keys`, {
-      method: "POST",
-      headers: {
-        "Authorization": `Token ${apiKey}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        comment: "Client Voice Session Key",
-        scopes: ["member"],
-        time_to_live_in_seconds: 3600
-      })
-    });
-
-    if (response.ok) {
-      const data = await response.json() as any;
-      if (data.key) {
-        return res.json({ access_token: data.key });
-      }
-    }
-    
-    // If rate-limited on temporary key creations (429), fall back to the primary authenticated key seamlessly
-    console.log("[DEEPGRAM-TOKEN] Temporary key rate-limited; returning configured project key.");
-    return res.json({ access_token: apiKey });
+    const accessToken = await createDeepgramTemporaryToken(apiKey);
+    return res.json({ access_token: accessToken });
   } catch (error: any) {
-    console.error("[DEEPGRAM-TOKEN] Fallback to direct key due to error:", error);
-    return res.json({ access_token: apiKey });
+    const status = Number.isInteger(error?.status) ? error.status : 502;
+    console.error(`[DEEPGRAM-TOKEN] Temporary token request failed (HTTP ${status}):`, error?.message || error);
+    return res.status(status >= 400 && status < 500 ? status : 502).json({
+      error: status === 403
+        ? "Deepgram denied temporary-token access. The API key needs Member or Administrator permissions and Voice Agent access."
+        : "Could not create a short-lived Deepgram voice token."
+    });
   }
 });
 
 app.get("/api/deepgram/list-agents", async (req, res) => {
-  let apiKey = (req.query.key as string) || process.env.DEEPGRAM_API_KEY || process.env.DEEPGRAM_ADMIN_API_KEY || process.env.VITE_DEEPGRAM_API_KEY || process.env.VITE_DEEPGRAM_ADMIN_API_KEY || "";
+  const apiKey = getDeepgramServerApiKey();
   if (!apiKey) {
     return res.status(400).json({ error: "Deepgram API key is missing." });
   }
@@ -6160,21 +6245,24 @@ app.get("/api/deepgram/list-agents", async (req, res) => {
 });
 
 app.get("/api/deepgram/diagnose", async (req, res) => {
-  const apiKey = process.env.DEEPGRAM_API_KEY || process.env.DEEPGRAM_ADMIN_API_KEY || process.env.VITE_DEEPGRAM_API_KEY || process.env.VITE_DEEPGRAM_ADMIN_API_KEY || (req.query.key as string);
-  const targetAgentId = process.env.DEEPGRAM_AGENT_ID || process.env.VITE_DEEPGRAM_AGENT_ID || (req.query.agent_id as string);
+  if (!allowRateLimitedRequest(req, "deepgram-diagnostics", 5, 60 * 60 * 1000)) {
+    return res.status(429).json({ error: "Deepgram diagnostic limit reached. Try again later." });
+  }
+  const apiKey = getDeepgramServerApiKey();
+  const targetAgentId = process.env.DEEPGRAM_AGENT_ID || "";
 
   const report: {
     timestamp: string;
     hasApiKey: boolean;
     apiKeySource: string;
     step1_projects: { success: boolean; status?: number; count?: number; error?: string; projects?: any[] };
-    step2_agents: { checked: boolean; foundAgent?: boolean; agentId?: string; logs: string[] };
+    step2_agents: { checked: boolean; foundAgent?: boolean; agentId?: string; voiceModel?: string; logs: string[] };
     step3_wsTest: { attempted: boolean; success?: boolean; closeCode?: number; closeReason?: string; error?: string; logs?: string[] };
     summary: string;
   } = {
     timestamp: new Date().toISOString(),
     hasApiKey: !!apiKey,
-    apiKeySource: apiKey ? (process.env.DEEPGRAM_API_KEY ? "process.env.DEEPGRAM_API_KEY" : "Query/Fallback") : "None",
+    apiKeySource: apiKey ? (process.env.DEEPGRAM_ADMIN_API_KEY ? "DEEPGRAM_ADMIN_API_KEY" : "DEEPGRAM_API_KEY") : "None",
     step1_projects: { success: false },
     step2_agents: { checked: false, logs: [] },
     step3_wsTest: { attempted: false },
@@ -6182,7 +6270,7 @@ app.get("/api/deepgram/diagnose", async (req, res) => {
   };
 
   if (!apiKey) {
-    report.summary = "❌ CRITICAL: No Deepgram API Key found in environment variables or query. Please add DEEPGRAM_API_KEY to your .env configuration.";
+    report.summary = "❌ No server-side Deepgram API key is configured. Add DEEPGRAM_API_KEY as a Cloudflare Production secret.";
     return res.status(400).json(report);
   }
 
@@ -6236,17 +6324,34 @@ app.get("/api/deepgram/diagnose", async (req, res) => {
           const agentsData = (await agentsRes.json()) as any;
           const agentsList = Array.isArray(agentsData) ? agentsData : (agentsData.agents || []);
           report.step2_agents.logs.push(`Project "${project.name}" (${pid}): Found ${agentsList.length} agent(s).`);
-          const pacAgent = agentsList.find((a: any) => a.metadata?.title === "P.A.C. Partner Agent" || a.name === "P.A.C. Partner Agent") || agentsList[0];
+          const getAgentId = (agent: any) => agent.agent_uuid || agent.id || agent.agent_id || "";
+          const pacAgent = agentsList.find((agent: any) => {
+            if (targetAgentId) return getAgentId(agent) === targetAgentId;
+            const title = agent.metadata?.title || agent.name;
+            let config = agent.config;
+            if (typeof config === "string") {
+              try { config = JSON.parse(config); } catch { return false; }
+            }
+            return title === "P.A.C. Partner Agent" && config?.speak?.provider?.model === "flux-wade-en";
+          });
           if (pacAgent) {
-            foundAgentId = pacAgent.agent_uuid || pacAgent.id || pacAgent.agent_id;
+            foundAgentId = getAgentId(pacAgent);
             report.step2_agents.foundAgent = true;
             report.step2_agents.agentId = foundAgentId;
-            report.step2_agents.logs.push(`Found active P.A.C. Agent ID: ${foundAgentId}`);
+            let savedConfig = pacAgent.config;
+            if (typeof savedConfig === "string") {
+              try { savedConfig = JSON.parse(savedConfig); } catch { savedConfig = {}; }
+            }
+            report.step2_agents.voiceModel = savedConfig?.speak?.provider?.model || "unknown";
+            report.step2_agents.logs.push(`Found P.A.C. Agent ID: ${foundAgentId}; voice model: ${report.step2_agents.voiceModel}.`);
             break;
           }
         } else {
           const errTxt = await agentsRes.text();
           report.step2_agents.logs.push(`Project "${project.name}" agents query returned HTTP ${agentsRes.status}: ${errTxt}`);
+      if (!appPassword) {
+        return jsonResponse({ error: "Dashboard access is disabled until APP_PASSWORD is configured." }, 503);
+      }
         }
       } catch (e: any) {
         report.step2_agents.logs.push(`Project "${project.name}" agent scan error: ${e.message}`);
@@ -6271,45 +6376,75 @@ app.get("/api/deepgram/diagnose", async (req, res) => {
 
       try {
         if (isWorker) {
-          // Cloudflare Workers runtime: the `ws` npm package needs Node's net/tls sockets,
-          // which Workers doesn't provide — use the native global WebSocket instead
-          // (same pattern the production proxy uses), authenticating via subprotocol.
-          // @ts-ignore
-          const testSocket: any = new WebSocket(testWsUrl, ["token", apiKey]);
-
+          // Use Cloudflare's fetch-based WebSocket upgrade so the ephemeral
+          // Deepgram JWT travels in the Authorization header, not as a subprotocol.
+          let testSocket: any = null;
           timeout = setTimeout(() => {
-            lastError = `Handshake timeout on ${testWsUrl}`;
-            try { testSocket.close(); } catch { }
+            lastError = "Deepgram authenticated WebSocket handshake timed out.";
+            try { testSocket?.close(); } catch { }
             finish();
-          }, 4000);
+          }, 10_000);
 
-          testSocket.addEventListener("open", () => {
-            wsSuccess = true;
-            report.step3_wsTest.success = true;
-            report.step3_wsTest.logs = (report.step3_wsTest.logs || []).concat(`Successfully connected to ${testWsUrl}`);
-            try { testSocket.close(1000, "Diagnostic test complete"); } catch { }
-            finish();
-          });
-
-          testSocket.addEventListener("close", (event: any) => {
-            if (!wsSuccess) {
-              lastCode = event.code;
-              lastReason = event.reason || `Code ${event.code}`;
-              (report.step3_wsTest.logs = report.step3_wsTest.logs || []).push(`Endpoint ${testWsUrl} closed (Code ${event.code}: ${lastReason})`);
+          void (async () => {
+            try {
+              const testResponse = await fetch(testWsUrl.replace(/^wss:/, "https:"), {
+                headers: {
+                  Upgrade: "websocket",
+                  Authorization: "Bearer " + temporaryToken
+                },
+                signal: AbortSignal.timeout(8_000)
+              });
+              testSocket = (testResponse as any).webSocket;
+              if (!testSocket) {
+                lastError = "Deepgram rejected the authenticated WebSocket upgrade (HTTP " + testResponse.status + ").";
+                lastCode = testResponse.status;
+                lastReason = lastError;
+                finish();
+                return;
+              }
+              testSocket.accept();
+              testSocket.addEventListener("open", () => {
+                (report.step3_wsTest.logs = report.step3_wsTest.logs || []).push("WebSocket opened; waiting for Deepgram Welcome to confirm the authenticated handshake.");
+              });
+              testSocket.addEventListener("message", (event: any) => {
+                try {
+                  const message = JSON.parse(String(event.data || "{}"));
+                  if (message.type === "Welcome") {
+                    wsSuccess = true;
+                    report.step3_wsTest.success = true;
+                    report.step3_wsTest.logs = (report.step3_wsTest.logs || []).concat("Deepgram Welcome received; temporary-token WebSocket handshake succeeded.");
+                    try { testSocket.close(1000, "Diagnostic test complete"); } catch { }
+                    finish();
+                  } else if (message.type === "Error") {
+                    lastError = String(message.description || "Deepgram rejected the voice session.").slice(0, 300);
+                    finish();
+                  }
+                } catch {
+                  lastError = "Deepgram sent an unrecognized handshake message.";
+                }
+              });
+              testSocket.addEventListener("close", (event: any) => {
+                if (!wsSuccess) {
+                  lastCode = event.code;
+                  lastReason = event.reason || "Code " + event.code;
+                  (report.step3_wsTest.logs = report.step3_wsTest.logs || []).push("Deepgram Voice Agent closed the test socket (Code " + event.code + ").");
+                }
+                finish();
+              });
+              testSocket.addEventListener("error", (event: any) => {
+                lastError = event.message || "Unknown WebSocket error";
+                finish();
+              });
+            } catch (error: any) {
+              lastError = error?.message || "Could not open the authenticated Deepgram WebSocket.";
+              finish();
             }
-            finish();
-          });
-
-          testSocket.addEventListener("error", (event: any) => {
-            lastError = event.message || "Unknown WebSocket error";
-            (report.step3_wsTest.logs = report.step3_wsTest.logs || []).push(`Endpoint ${testWsUrl} error: ${lastError}`);
-            finish();
-          });
+          })();
         } else {
-          // Node runtime (local dev / `node dist/server.js`): the `ws` package supports
-          // custom Authorization headers directly.
+          // Node runtime (local dev / `node dist/server.js`): authenticate with the same
+          // short-lived JWT as the browser, using the documented Bearer scheme.
           const testSocket = new WSWebSocket(testWsUrl, {
-            headers: { "Authorization": `Token ${apiKey}` },
+            headers: { "Authorization": `Bearer ${temporaryToken}` },
             handshakeTimeout: 4000
           });
 
@@ -6320,11 +6455,25 @@ app.get("/api/deepgram/diagnose", async (req, res) => {
           }, 4000);
 
           testSocket.on("open", () => {
-            wsSuccess = true;
-            report.step3_wsTest.success = true;
-            report.step3_wsTest.logs = (report.step3_wsTest.logs || []).concat(`Successfully connected to ${testWsUrl}`);
-            try { testSocket.close(1000, "Diagnostic test complete"); } catch { }
-            finish();
+            (report.step3_wsTest.logs = report.step3_wsTest.logs || []).push("WebSocket opened; waiting for Deepgram Welcome to confirm the authenticated handshake.");
+          });
+
+          testSocket.on("message", (data) => {
+            try {
+              const message = JSON.parse(String(data || "{}"));
+              if (message.type === "Welcome") {
+                wsSuccess = true;
+                report.step3_wsTest.success = true;
+                report.step3_wsTest.logs = (report.step3_wsTest.logs || []).concat("Deepgram Welcome received; temporary-token WebSocket handshake succeeded.");
+                try { testSocket.close(1000, "Diagnostic test complete"); } catch { }
+                finish();
+              } else if (message.type === "Error") {
+                lastError = String(message.description || "Deepgram rejected the voice session.").slice(0, 300);
+                finish();
+              }
+            } catch {
+              lastError = "Deepgram sent an unrecognized handshake message.";
+            }
           });
 
           testSocket.on("close", (code, reason) => {
@@ -6340,6 +6489,13 @@ app.get("/api/deepgram/diagnose", async (req, res) => {
             lastError = err.message || err.toString();
             (report.step3_wsTest.logs = report.step3_wsTest.logs || []).push(`Endpoint ${testWsUrl} error: ${lastError}`);
             finish();
+      // Create and accept the browser-facing WebSocket only after the upstream
+      // Deepgram handshake succeeds, so clients receive a useful HTTP failure.
+      // @ts-ignore
+      const [clientWs, serverWs] = Object.values(new WebSocketPair()) as any[];
+      serverWs.accept();
+      serverWs.binaryType = "arraybuffer";
+
           });
         }
       } catch (e: any) {
@@ -6356,9 +6512,9 @@ app.get("/api/deepgram/diagnose", async (req, res) => {
     }
 
     if (report.step3_wsTest.success) {
-      report.summary = "✅ ALL SYSTEMS GO! Deepgram API Key is valid, projects were queried successfully, and outbound WebSocket connection to Deepgram Voice Agent established!";
+      report.summary = "✅ Deepgram REST and authenticated WebSocket checks passed; the Voice Agent returned Welcome. Confirm SettingsApplied and audio in a live browser session.";
     } else {
-      report.summary = `⚠️ Deepgram REST API works, but Voice Agent WebSocket handshake was rejected (Code ${report.step3_wsTest.closeCode || "N/A"}: ${report.step3_wsTest.closeReason || lastError || "Unknown"}). Verify that your API Key is created as an Administrator/Member and that the Conversational Voice Agent feature is active on your Deepgram Project.`;
+      report.summary = `⚠️ Deepgram issued a temporary token, but the Voice Agent WebSocket handshake failed (Code ${report.step3_wsTest.closeCode || "N/A"}: ${report.step3_wsTest.closeReason || lastError || "Unknown"}). Check Voice Agent access for this project and confirm the configured Agent ID is valid.`;
     }
 
     return res.json(report);
@@ -6369,10 +6525,13 @@ app.get("/api/deepgram/diagnose", async (req, res) => {
 });
 
 app.post("/api/deepgram/setup", async (req, res) => {
-  const { apiKey, projectId, voice, forceNew } = req.body;
-  const targetApiKey = apiKey || process.env.DEEPGRAM_API_KEY || process.env.DEEPGRAM_ADMIN_API_KEY || process.env.VITE_DEEPGRAM_API_KEY || process.env.VITE_DEEPGRAM_ADMIN_API_KEY;
+  if (!allowRateLimitedRequest(req, "deepgram-agent-setup", 3, 60 * 60 * 1000)) {
+    return res.status(429).json({ error: "Agent setup limit reached. Try again later." });
+  }
+  const { projectId, voice, forceNew } = req.body || {};
+  const targetApiKey = getDeepgramServerApiKey();
   if (!targetApiKey) {
-    return res.status(400).json({ error: "Deepgram API key is required. Please set DEEPGRAM_API_KEY in .env environment variables." });
+    return res.status(503).json({ error: "Deepgram server credentials are not configured." });
   }
   try {
     const result = await setupDeepgramAgent(targetApiKey, projectId, voice, forceNew);
@@ -6415,6 +6574,7 @@ if (!isWorker && process.env.NODE_ENV !== "production") {
     next();
   });
   app.use(vite.middlewares);
+        headers: { "Sec-WebSocket-Protocol": "bearer" },
 } else {
   const distPath = path.join(process.cwd(), "dist");
   app.use(express.static(distPath));
@@ -6474,21 +6634,12 @@ if (!isWorker) {
 
   wss.on("connection", async (ws, request) => {
     const urlObj = new URL(request.url || "", `http://${request.headers.host}`);
-    let apiKey = urlObj.searchParams.get("key");
-    let agentId = urlObj.searchParams.get("agent_id");
-
-    if (!apiKey) {
-      apiKey = process.env.DEEPGRAM_API_KEY || process.env.DEEPGRAM_ADMIN_API_KEY || process.env.VITE_DEEPGRAM_API_KEY || process.env.VITE_DEEPGRAM_ADMIN_API_KEY || "";
-    }
-
-    if (!apiKey) {
-      console.error("[SERVER-WS-PROXY] Denied: No Deepgram API Key available.");
-      ws.close(4000, "Deepgram API key is missing. Please set it in Settings.");
+    const rawProtocolHeader = request.headers["sec-websocket-protocol"];
+    const protocolHeader = Array.isArray(rawProtocolHeader) ? rawProtocolHeader.join(",") : rawProtocolHeader;
+    const temporaryToken = decodeDeepgramTokenSubprotocol(protocolHeader);
+    if (!temporaryToken) {
+      ws.close(4001, "Missing or invalid temporary voice token.");
       return;
-    }
-
-    if (!agentId) {
-      agentId = await getOrFetchDeepgramAgentId(apiKey);
     }
 
     // Extract and sanitize query parameters from incoming request
@@ -6504,7 +6655,6 @@ if (!isWorker) {
 
     // Deepgram Conversational Voice Agent endpoint: wss://agent.deepgram.com/v1/agent/converse
     const params = new URLSearchParams();
-    if (agentId) params.set("agent_id", agentId);
     const encoding = urlObj.searchParams.get("encoding");
     if (encoding) params.set("encoding", encoding);
     const sampleRate = urlObj.searchParams.get("sample_rate");
@@ -6563,7 +6713,7 @@ if (!isWorker) {
 
     currentDgSocket = new WSWebSocket(targetUrl, {
       headers: {
-        "Authorization": `Token ${apiKey}`
+        "Authorization": "Bearer " + temporaryToken
       }
     });
 
@@ -6671,7 +6821,10 @@ export default {
       }
       // Some Worker bindings are not enumerable on the runtime env object.
       // Copy the security-critical values by name for the Express middleware.
-      for (const key of ["APP_PASSWORD", "LIVE_ASSIST_BASE_URL", "LIVE_ASSIST_HANDOFF_API_KEY"]) {
+      for (const key of [
+        "APP_PASSWORD", "LIVE_ASSIST_BASE_URL", "LIVE_ASSIST_HANDOFF_API_KEY",
+        "DEEPGRAM_API_KEY", "DEEPGRAM_ADMIN_API_KEY", "DEEPGRAM_PROJECT_ID", "DEEPGRAM_AGENT_ID"
+      ]) {
         const value = env[key];
         if (typeof value === "string") process.env[key] = value;
       }
@@ -6704,15 +6857,17 @@ export default {
         return jsonResponse({ error: "Live Assist handoff is not configured on the server yet." }, 503);
       }
 
-      let prospect: any;
+      let prospect: Record<string, unknown> | null;
       try {
-        prospect = (await request.json() as any)?.prospect;
+        const rawBody = await request.text();
+        if (new TextEncoder().encode(rawBody).byteLength > 64 * 1024) {
+          return jsonResponse({ error: "Prospect call brief exceeds the 64 KB limit." }, 413);
+        }
+        prospect = sanitizeLiveAssistProspect(JSON.parse(rawBody)?.prospect);
       } catch {
         return jsonResponse({ error: "A prospect call brief is required." }, 400);
       }
-      if (!prospect || typeof prospect !== "object" || typeof prospect.targetName !== "string" || !prospect.targetName.trim()) {
-        return jsonResponse({ error: "A prospect call brief is required." }, 400);
-      }
+      if (!prospect) return jsonResponse({ error: "A valid prospect call brief is required and must be under 64 KB." }, 400);
 
       try {
         const handoffEndpoint = new URL("/api/integrations/land-first/handoff", baseUrl).toString();
@@ -6761,21 +6916,18 @@ export default {
 
     // 1. Intercept Deepgram WebSocket Upgrade request in Workers environment
     if (url.pathname === "/api/deepgram/ws" && request.headers.get("Upgrade") === "websocket") {
-      let apiKey = url.searchParams.get("key");
-      let agentId = url.searchParams.get("agent_id");
-
+      const apiKey = env.DEEPGRAM_ADMIN_API_KEY || env.DEEPGRAM_API_KEY || "";
       if (!apiKey) {
-        apiKey = env.DEEPGRAM_API_KEY || env.DEEPGRAM_ADMIN_API_KEY || env.VITE_DEEPGRAM_API_KEY || env.VITE_DEEPGRAM_ADMIN_API_KEY || "";
+        console.error("[WORKER-WS-PROXY] Denied: no Deepgram server key is configured.");
+        return new Response("Deepgram server key is not configured.", { status: 503 });
       }
-
-      if (!apiKey) {
-        console.error("[WORKER-WS-PROXY] Denied: No Deepgram API Key available. (Check that DEEPGRAM_API_KEY is set via `wrangler secret put`, not just in .env)");
-        return new Response("Deepgram API key is missing. Set DEEPGRAM_API_KEY as a Cloudflare secret (wrangler secret put DEEPGRAM_API_KEY).", { status: 400 });
+      const clientIp = request.headers.get("cf-connecting-ip") || "unknown";
+      if (!allowRateLimitedRequest({ headers: { "cf-connecting-ip": clientIp }, ip: clientIp }, "deepgram-websocket", 30, 60 * 60 * 1000)) {
+        return new Response("Voice session limit reached. Try again later.", { status: 429 });
       }
-
-      // Same agent-ID fallback logic as the Node proxy: env binding first, then auto-resolve/create via the Deepgram API.
-      if (!agentId) {
-        agentId = env.DEEPGRAM_AGENT_ID || env.VITE_DEEPGRAM_AGENT_ID || (await getOrFetchDeepgramAgentId(apiKey));
+      const dgAccessToken = decodeDeepgramTokenSubprotocol(request.headers.get("Sec-WebSocket-Protocol"));
+      if (!dgAccessToken) {
+        return new Response("A valid short-lived voice token is required.", { status: 401 });
       }
 
       // Sanitize utterance_end_ms the same way the Node proxy does — Deepgram rejects values under 1000ms.
@@ -6788,16 +6940,10 @@ export default {
         }
       }
 
-      // Create native WebSocket pair
-      // @ts-ignore
-      const [clientWs, serverWs] = Object.values(new WebSocketPair()) as any[];
-      serverWs.accept();
-      serverWs.binaryType = "arraybuffer";
-
-      // Establish native outgoing WebSocket connection to Deepgram Voice Agent
-      let dgUrl = "wss://agent.deepgram.com/v1/agent/converse";
+      // Cloudflare's fetch-based WebSocket upgrade allows the documented
+      // Authorization header, avoiding the JWT-as-subprotocol constructor error.
+      let dgUrl = "https://agent.deepgram.com/v1/agent/converse";
       const params = new URLSearchParams();
-      if (agentId) params.set("agent_id", agentId);
       const encoding = url.searchParams.get("encoding");
       if (encoding) params.set("encoding", encoding);
       const sampleRate = url.searchParams.get("sample_rate");
@@ -6817,8 +6963,25 @@ export default {
 
       console.log(`[WORKER-WS-PROXY] Connecting to Deepgram Conversational Voice Agent: ${dgUrl}`);
 
-      // @ts-ignore
-      const dgSocket = new WebSocket(dgUrl, ["token", apiKey]);
+      let upstream: Response;
+      try {
+        upstream = await fetch(dgUrl, {
+          headers: {
+            Upgrade: "websocket",
+            Authorization: "Bearer " + dgAccessToken
+          },
+          signal: AbortSignal.timeout(10_000)
+        });
+      } catch (error: any) {
+        console.error("[WORKER-WS-PROXY] Deepgram upgrade request failed:", error?.message || error);
+        return new Response("Could not reach the Deepgram Voice Agent.", { status: 502 });
+      }
+      const dgSocket = (upstream as any).webSocket as any;
+      if (!dgSocket) {
+        console.warn("[WORKER-WS-PROXY] Deepgram rejected the WebSocket upgrade. HTTP " + upstream.status);
+        return new Response("Deepgram rejected the authenticated Voice Agent handshake.", { status: 502 });
+      }
+      dgSocket.accept();
       dgSocket.binaryType = "arraybuffer";
 
       let isClosed = false;
