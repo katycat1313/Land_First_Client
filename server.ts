@@ -76,6 +76,16 @@ function getStripeClient(): Stripe | null {
 const app = express();
 const PORT = Number(process.env.PORT) || 3001;
 
+// Cloudflare provides production bindings on the fetch handler's `env` object.
+// Keep a request-scoped reference so routes can read secrets even when
+// process.env is not populated by the runtime compatibility layer.
+function runtimeSetting(name: string): string | undefined {
+  const processValue = process.env[name];
+  if (processValue) return processValue;
+  const binding = (globalThis as any).__workerEnv?.[name];
+  return typeof binding === "string" ? binding : undefined;
+}
+
 // Generated campaign images are sent back as compressed data URLs when they
 // become Runway reference frames. Keep this bounded, but above Express's 100 KB default.
 app.use(express.json({ limit: "10mb" }));
@@ -92,12 +102,12 @@ app.use((req, res, next) => {
 // Proxy the lead handoff server-to-server so the Live Assist integration key is
 // never shipped to the browser. Live Assist redeems the returned one-use token.
 app.post("/api/integrations/live-assist/handoff", async (req, res) => {
-  const appPassword = process.env.APP_PASSWORD;
+  const appPassword = runtimeSetting("APP_PASSWORD");
   if (appPassword && req.headers["x-app-password"] !== appPassword) {
     return res.status(401).json({ error: "Unauthorized" });
   }
-  const baseUrl = process.env.LIVE_ASSIST_BASE_URL?.trim();
-  const apiKey = process.env.LIVE_ASSIST_HANDOFF_API_KEY;
+  const baseUrl = runtimeSetting("LIVE_ASSIST_BASE_URL")?.trim();
+  const apiKey = runtimeSetting("LIVE_ASSIST_HANDOFF_API_KEY");
   if (!baseUrl || !apiKey) {
     return res.status(503).json({ error: "Live Assist handoff is not configured on the server yet." });
   }
@@ -136,13 +146,16 @@ app.post("/api/integrations/live-assist/handoff", async (req, res) => {
 
 // Auth status check
 app.get("/api/auth/status", (req, res) => {
-  res.json({ required: !!process.env.APP_PASSWORD });
+  res.json({
+    required: !!runtimeSetting("APP_PASSWORD"),
+    liveAssistHandoffReady: !!runtimeSetting("LIVE_ASSIST_BASE_URL") && !!runtimeSetting("LIVE_ASSIST_HANDOFF_API_KEY")
+  });
 });
 
 // Auth password verification
 app.post("/api/auth/verify", (req, res) => {
   const { password } = req.body;
-  const appPassword = process.env.APP_PASSWORD;
+  const appPassword = runtimeSetting("APP_PASSWORD");
   if (!appPassword || password === appPassword) {
     res.json({ success: true });
   } else {
@@ -152,7 +165,7 @@ app.post("/api/auth/verify", (req, res) => {
 
 // Auth validation middleware
 app.use((req, res, next) => {
-  const appPassword = process.env.APP_PASSWORD;
+  const appPassword = runtimeSetting("APP_PASSWORD");
   if (appPassword && req.path.startsWith("/api/")) {
     if (
       req.path === "/api/auth/verify" ||
@@ -6647,6 +6660,7 @@ export default {
     // Save ctx globally so safeWriteFile can access ctx.waitUntil
     (globalThis as any).__ctx = ctx;
     (globalThis as any).__pendingPromises = [];
+    (globalThis as any).__workerEnv = env;
 
     // Copy env properties to process.env so that Express routes and global utilities can access secrets
     if (env) {
