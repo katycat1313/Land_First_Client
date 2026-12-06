@@ -30,7 +30,8 @@ import {
   safeParseJSON,
   generateSemanticQueries,
   callOllamaLLM,
-  callOpenAILLM
+  callOpenAILLM,
+  isConfiguredOllamaUrl
 } from "./server/llm";
 
 import {
@@ -5254,8 +5255,8 @@ Use these logs as system records, not proof that an external message was sent or
 ${JSON.stringify(computerLogs || [], null, 2)}
 `;
 
-    // Try Ollama local Qwen2.5 execution first if provider is set to ollama or auto
-    if (llmConfig.provider === "ollama" || llmConfig.provider === "auto") {
+    // Try Ollama local Qwen2.5 execution first if provider is ollama or auto with a real endpoint
+    if (llmConfig.provider === "ollama" || (llmConfig.provider === "auto" && isConfiguredOllamaUrl(llmConfig.baseUrl))) {
       try {
         console.log(`[P.A.C. Chat] Requesting response via G14/Mac Ollama Qwen2.5 (${llmConfig.baseUrl})...`);
         const ollamaReply = await callOllamaLLM({
@@ -6379,10 +6380,14 @@ export default {
         }
       }
       // Some Worker bindings are not enumerable on the runtime env object.
-      // Copy the security-critical values by name for the Express middleware.
+      // Copy the security-critical values by name for the Express middleware and helpers.
       for (const key of [
         "APP_PASSWORD", "LIVE_ASSIST_BASE_URL", "LIVE_ASSIST_HANDOFF_API_KEY",
-        "DEEPGRAM_API_KEY", "DEEPGRAM_ADMIN_API_KEY", "DEEPGRAM_PROJECT_ID", "DEEPGRAM_AGENT_ID"
+        "DEEPGRAM_API_KEY", "DEEPGRAM_ADMIN_API_KEY", "DEEPGRAM_PROJECT_ID", "DEEPGRAM_AGENT_ID",
+        "DEEPGRAM_THINK_MODEL", "GEMINI_API_KEY", "GEMINI_LIVE_API_KEY", "GEMINI_LIVE_API",
+        "GEMINI_GENERATE_MODEL", "GEMINI_LIVE_MODEL", "OPENAI_API_KEY",
+        "SUPABASE_URL", "SUPABASE_SECRET_KEY", "SUPABASE_ANON_KEY", "SUPABASE_API_KEY", "SUPABASE_KEY",
+        "GOOGLE_MAPS_API_KEY"
       ]) {
         const value = env[key];
         if (typeof value === "string") process.env[key] = value;

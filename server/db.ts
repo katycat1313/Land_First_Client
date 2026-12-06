@@ -70,7 +70,11 @@ export function getSupabase() {
   const env = (name: string) => process.env[name] || (typeof workerEnv[name] === "string" ? workerEnv[name] : undefined);
   const projectId = env("SUPABASE_PROJECT_ID");
   const url = env("SUPABASE_URL") || (projectId ? `https://${projectId}.supabase.co` : null);
-  const key = env("SUPABASE_API_KEY") || env("SUPABASE_KEY");
+  const key = env("SUPABASE_SECRET_KEY")
+    || env("SUPABASE_SERVICE_ROLE_KEY")
+    || env("SUPABASE_API_KEY")
+    || env("SUPABASE_KEY")
+    || env("SUPABASE_ANON_KEY");
   if (url && key) {
     _supabaseInstance = createClient(url, key, {
       auth: { persistSession: false }

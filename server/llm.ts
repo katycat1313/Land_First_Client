@@ -16,8 +16,33 @@ export let llmConfig = {
   useSlingshot: false
 };
 
+function readEnvSetting(name: string): string | undefined {
+  const processValue = process.env[name];
+  if (typeof processValue === "string" && processValue.length > 0) return processValue;
+  const workerEnv = (globalThis as any).__workerEnv;
+  if (workerEnv && typeof workerEnv === "object" && typeof workerEnv[name] === "string") {
+    return workerEnv[name];
+  }
+  return undefined;
+}
+
+export function isConfiguredOllamaUrl(baseUrl?: string): boolean {
+  const normalized = (baseUrl || "").trim().toLowerCase();
+  if (!normalized) return false;
+  if (normalized.includes("your-ollama-tunnel.trycloudflare.com") || normalized.includes("your-subdomain.trycloudflare.com")) {
+    return false;
+  }
+  const isWorker = typeof (globalThis as any).WebSocketPair !== "undefined";
+  if (isWorker && (normalized.includes("localhost") || normalized.includes("127.0.0.1"))) {
+    return false;
+  }
+  return true;
+}
+
 export const getGeminiClient = () => {
-  const configuredKey = process.env.GEMINI_API_KEY || process.env.GEMINI_LIVE_API_KEY;
+  const configuredKey = readEnvSetting("GEMINI_API_KEY")
+    || readEnvSetting("GEMINI_LIVE_API_KEY")
+    || readEnvSetting("GEMINI_LIVE_API");
   const apiKey = configuredKey
     ?.trim()
     .replace(/^Bearer\s+/i, "")
@@ -352,7 +377,7 @@ export async function generateUnifiedLLM({
     }
   }
 
-  if (provider === "ollama" || provider === "auto") {
+  if (provider === "ollama" || (provider === "auto" && isConfiguredOllamaUrl(llmConfig.baseUrl))) {
     try {
       console.log(`[LLM Unified] Requesting generation via Ollama Qwen2.5 (${llmConfig.baseUrl})...`);
       const result = await callOllamaLLM({
