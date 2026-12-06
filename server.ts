@@ -6552,14 +6552,18 @@ export default {
           headers: responseHeaders
         });
       }
-      dgSocket.accept();
+      // This is an outbound WebSocket created by fetch(). Cloudflare considers
+      // it usable immediately after accept(); its `open` event may have fired
+      // before we attach listeners below. Keep the proxy in control of the two
+      // halves of the connection so close frames can be relayed deliberately.
+      dgSocket.accept({ allowHalfOpen: true });
       dgSocket.binaryType = "arraybuffer";
 
       // Create and accept the browser-facing WebSocket only after the upstream
       // Deepgram handshake succeeds, so clients receive a useful HTTP failure.
       // @ts-ignore
       const [clientWs, serverWs] = Object.values(new WebSocketPair()) as any[];
-      serverWs.accept();
+      serverWs.accept({ allowHalfOpen: true });
       serverWs.binaryType = "arraybuffer";
 
       let isClosed = false;
@@ -6574,6 +6578,37 @@ export default {
         try { dgSocket.close(); } catch (e) { }
       };
 
+      const frameLabel = (data: any): string => {
+        if (typeof data !== "string") return "binary";
+        try {
+          const parsed = JSON.parse(data);
+          return typeof parsed?.type === "string" ? parsed.type : "JSON";
+        } catch {
+          return "text";
+        }
+      };
+
+      const flushPendingBuffer = () => {
+        if (isClosed || dgOpen || dgSocket.readyState !== 1) return;
+        dgOpen = true;
+        console.log(`[WORKER-WS-PROXY] Upstream is open (readyState=${dgSocket.readyState}); flushing ${pendingBuffer.length} queued frame(s).`);
+        while (pendingBuffer.length > 0 && !isClosed) {
+          let data = pendingBuffer.shift();
+          if (data && typeof data !== "string") data = new Uint8Array(data);
+          try {
+            dgSocket.send(data);
+            console.log(`[WORKER-WS-PROXY] Forwarded queued client frame type=${frameLabel(data)}.`);
+          } catch (error: any) {
+            const detail = sanitizeDeepgramDiagnosticDetail(error?.message || error || "Unknown upstream send error.");
+            console.error(`[WORKER-WS-PROXY] stage=client_to_deepgram_send failed: ${detail}`);
+            try {
+              serverWs.send(JSON.stringify({ type: "Error", code: "PROXY_UPSTREAM_SEND_ERROR", description: `The voice proxy could not forward a client message to Deepgram: ${detail}` }));
+            } catch { /* socket is already unavailable */ }
+            cleanup(1011, "Could not forward client message upstream");
+          }
+        }
+      };
+
       // Pipe Browser -> Deepgram (buffer anything sent before the Deepgram handshake finishes)
       serverWs.addEventListener("message", (event: any) => {
         if (isClosed) return;
@@ -6582,25 +6617,30 @@ export default {
           data = new Uint8Array(data);
         }
         if (dgOpen && dgSocket.readyState === 1) {
-          try { dgSocket.send(data); } catch (e) { }
+          try {
+            dgSocket.send(data);
+            console.log(`[WORKER-WS-PROXY] Forwarded client frame type=${frameLabel(data)}.`);
+          } catch (error: any) {
+            const detail = sanitizeDeepgramDiagnosticDetail(error?.message || error || "Unknown upstream send error.");
+            console.error(`[WORKER-WS-PROXY] stage=client_to_deepgram_send failed: ${detail}`);
+            try {
+              serverWs.send(JSON.stringify({ type: "Error", code: "PROXY_UPSTREAM_SEND_ERROR", description: `The voice proxy could not forward a client message to Deepgram: ${detail}` }));
+            } catch { /* socket is already unavailable */ }
+            cleanup(1011, "Could not forward client message upstream");
+          }
         } else {
           pendingBuffer.push(data);
+          console.log(`[WORKER-WS-PROXY] Buffered client frame type=${frameLabel(data)}; upstream readyState=${dgSocket.readyState}.`);
         }
       });
       serverWs.addEventListener("close", () => cleanup(1000, "Client closed connection"));
-      serverWs.addEventListener("error", () => cleanup(1011, "Client socket error"));
-
-      dgSocket.addEventListener("open", () => {
-        console.log("[WORKER-WS-PROXY] Deepgram Conversational Voice Agent connection open & ready!");
-        dgOpen = true;
-        while (pendingBuffer.length > 0) {
-          let data = pendingBuffer.shift();
-          if (data && typeof data !== "string") {
-            data = new Uint8Array(data);
-          }
-          try { dgSocket.send(data); } catch (e) { }
-        }
+      serverWs.addEventListener("error", (event: any) => {
+        const detail = sanitizeDeepgramDiagnosticDetail(event?.message || "Client WebSocket transport error.");
+        console.error(`[WORKER-WS-PROXY] stage=client_socket error: ${detail}`);
+        cleanup(1011, "Client socket error");
       });
+
+      dgSocket.addEventListener("open", flushPendingBuffer);
 
       // Pipe Deepgram -> Browser
       dgSocket.addEventListener("message", (event: any) => {
@@ -6609,7 +6649,19 @@ export default {
         if (data && typeof data !== "string") {
           data = new Uint8Array(data);
         }
-        try { serverWs.send(data); } catch (e) { }
+        if (typeof data === "string") {
+          try {
+            const eventType = JSON.parse(data)?.type;
+            if (["Welcome", "SettingsApplied", "Error", "Warning"].includes(eventType)) {
+              console.log(`[WORKER-WS-PROXY] Received Deepgram event type=${eventType}.`);
+            }
+          } catch { /* do not log message contents */ }
+        }
+        try { serverWs.send(data); } catch (error: any) {
+          const detail = sanitizeDeepgramDiagnosticDetail(error?.message || error || "Unknown client relay error.");
+          console.error(`[WORKER-WS-PROXY] stage=deepgram_to_client_send failed: ${detail}`);
+          cleanup(1011, "Could not forward Deepgram message to client");
+        }
       });
 
       // Relay the real close reason back to the client instead of failing silently
@@ -6627,16 +6679,21 @@ export default {
       });
 
       dgSocket.addEventListener("error", (event: any) => {
-        console.error("[WORKER-WS-PROXY] Deepgram link error:", event.message || event);
+        const detail = sanitizeDeepgramDiagnosticDetail(event?.message || "Unknown upstream WebSocket transport error.");
+        console.error(`[WORKER-WS-PROXY] stage=deepgram_socket error: ${detail}`);
         try {
           serverWs.send(JSON.stringify({
             type: "Error",
-            description: `Deepgram Voice Agent connection error: ${event.message || "Unknown error"}`,
+            description: `Deepgram Voice Agent connection error: ${detail}`,
             code: "DEEPGRAM_AGENT_ERROR"
           }));
         } catch (e) { }
-        cleanup(1011, `Deepgram Voice Agent link error: ${event.message || event}`);
+        cleanup(1011, `Deepgram Voice Agent link error: ${detail}`);
       });
+
+      // The fetch-based Cloudflare WebSocket is often already OPEN when
+      // accept() returns, so do not rely solely on a future `open` event.
+      flushPendingBuffer();
 
       return new Response(null, {
         status: 101,

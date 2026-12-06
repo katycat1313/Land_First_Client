@@ -652,19 +652,24 @@ export default function PacOverlay({
       audioCapture: true
     };
 
-    // 1. Deepgram Voice API & Key Check
+    // 1. Check the server-side Deepgram credential directly. The key is
+    // intentionally unavailable to browser JavaScript, so local state can be
+    // stale during startup and must not be treated as the source of truth.
     try {
-      if (!hasServerEnvKey) {
+      const dgRes = await apiFetch("/api/deepgram/config");
+      if (!dgRes.ok) {
         subState.deepgramVoice = "degraded";
-        issuesList.push("Deepgram Voice API key missing. Running on WebSpeech browser fallback.");
+        issuesList.push(`Deepgram server configuration check failed (HTTP ${dgRes.status}).`);
       } else {
-        const dgRes = await apiFetch("/api/deepgram/config");
-        if (!dgRes.ok) {
+        const dgConfig = await dgRes.json().catch(() => ({}));
+        const serverKeyPresent = dgConfig?.hasApiKey === true;
+        setHasServerEnvKey(serverKeyPresent);
+        if (!serverKeyPresent) {
           subState.deepgramVoice = "degraded";
-          issuesList.push("Deepgram Voice API returned non-OK status. WebSpeech fallback active.");
+          issuesList.push("No server-side Deepgram credential was detected. Web Speech fallback is available.");
         } else if (dgConnectionStatus !== "connected") {
           subState.deepgramVoice = "degraded";
-          issuesList.push(`Voice Agent WebSocket currently disconnected (${dgConnectionStatus}). Click '🎙️ Connect & Start Live Speech' in Settings.`);
+          issuesList.push(`Server-side Deepgram credential detected; Voice Agent WebSocket is ${dgConnectionStatus}. Connect from Settings to start live voice.`);
         }
       }
     } catch (e) {
@@ -1664,6 +1669,7 @@ export default function PacOverlay({
       let pendingSettingsPayload: Record<string, any> | null = null;
       let settingsSent = false;
       let settingsApplied = false;
+      let serverReportedFatalError = false;
       let micStarted = false;
       let handshakeTimeout: ReturnType<typeof setTimeout> | null = null;
 
@@ -1984,7 +1990,16 @@ Tools: list_opportunities, pull_up_card, update_opportunity_card, trigger_lead_s
             if (msg.type === "Error") {
               const detail = typeof msg.description === "string" ? msg.description : "Deepgram returned a voice-session error.";
               setComputerLogs(prev => [...prev, `[DEEPGRAM-ERR] ${detail.slice(0, 500)}`]);
+              connectionStage = "deepgram_error";
+              serverReportedFatalError = true;
+              isConnectingDgRef.current = false;
+              dgReadyRef.current = false;
+              if (handshakeTimeout) clearTimeout(handshakeTimeout);
+              stopDgMic();
+              stopStreamingPlayback();
               setDgLifecycleStatus("Error");
+              try { ws.close(1011, "Deepgram returned a voice-session error"); } catch { /* socket already closed */ }
+              return;
             }
 
             // Check for custom document event payloads
@@ -2360,7 +2375,11 @@ Tools: list_opportunities, pull_up_card, update_opportunity_card, trigger_lead_s
         // Auto-reconnect voice link if Deepgram is active and close wasn't normal user teardown (Code 1000)
         if (useDeepgramRef.current && event.code !== 1000) {
           const maxReconnectAttempts = 3;
-          if (dgReconnectAttemptsRef.current < maxReconnectAttempts) {
+          if (serverReportedFatalError) {
+            useDeepgramRef.current = false;
+            setUseDeepgram(false);
+            setComputerLogs(prev => [...prev, "[DEEPGRAM] Automatic retries stopped after a fatal server error. Review the error, then press Start to retry."]);
+          } else if (dgReconnectAttemptsRef.current < maxReconnectAttempts) {
             dgReconnectAttemptsRef.current += 1;
             const delayMs = 1000 * (2 ** (dgReconnectAttemptsRef.current - 1));
             if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
