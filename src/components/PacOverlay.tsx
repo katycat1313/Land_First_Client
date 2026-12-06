@@ -1243,6 +1243,9 @@ export default function PacOverlay({
 
   const dgSocketRef = useRef<WebSocket | null>(null);
   const dgReadyRef = useRef<boolean>(false);
+  // A live Voice Agent can accept an injected user message while it is
+  // thinking or speaking; keep text input available for barge-in/follow-up.
+  const canInterruptLiveAgent = dgConnectionStatus === "connected" && dgReadyRef.current;
   const isConnectingDgRef = useRef<boolean>(false);
   const dgReconnectAttemptsRef = useRef<number>(0);
   const assistantAccumulatedTextRef = useRef<string>("");
@@ -2957,6 +2960,7 @@ registerProcessor('pcm-processor', PCMProcessor);
         };
         dgSocketRef.current.send(JSON.stringify(injectPayload));
         console.log("[P.A.C. WS] Injected user message text directly into Deepgram Voice Agent session:", currentMsg);
+        setPacStatus("listening");
         return; // Bypasses standard Gemini API backend route
       } catch (err) {
         console.error("Failed to inject user message into Deepgram WebSocket:", err);
@@ -3389,7 +3393,7 @@ registerProcessor('pcm-processor', PCMProcessor);
                   />
                   <button
                     type="submit"
-                    disabled={!textInput.trim() || pacStatus === "thinking"}
+                    disabled={!textInput.trim() || (pacStatus === "thinking" && !canInterruptLiveAgent)}
                     className="px-3 py-1.5 bg-teal-600 hover:bg-teal-500 disabled:bg-teal-950 disabled:text-teal-700 text-white font-mono text-[10px] font-bold rounded-lg transition flex items-center justify-center gap-1 cursor-pointer shadow-md"
                   >
                     <Send size={10} />
@@ -5112,7 +5116,10 @@ Instructions: Re-generate the revised document wrapped in a code block. If you d
                 />
                 <button
                   type="submit"
-                  disabled={(!textInput.trim() && pendingAttachments.length === 0) || pacStatus === "thinking"}
+                  disabled={
+                    (!textInput.trim() && pendingAttachments.length === 0) ||
+                    (pacStatus === "thinking" && !canInterruptLiveAgent)
+                  }
                   className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:bg-indigo-950 disabled:text-slate-600 text-white rounded-lg transition flex items-center justify-center gap-1 cursor-pointer text-xs font-semibold"
                 >
                   <Send size={12} />
