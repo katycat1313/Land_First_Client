@@ -9,6 +9,7 @@ import { WebSocketServer, WebSocket as WSWebSocket } from "ws";
 import { createClient } from "@supabase/supabase-js";
 
 dotenv.config();
+dotenv.config({ path: ".env.local" });
 
 import {
   getSupabase,
