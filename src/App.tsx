@@ -951,7 +951,10 @@ export default function App() {
     return response.json();
   };
 
-  const handleSendToLiveAssist = async (opportunity: Opportunity) => {
+  const handleSendToLiveAssist = async (
+    opportunity: Opportunity,
+    mode?: 'practice' | 'live' | 'demo'
+  ) => {
     const pendingWindow = window.open("about:blank", "_blank");
     if (!pendingWindow) throw new Error("Allow pop-ups for this site, then try again.");
     pendingWindow.opener = null;
@@ -967,6 +970,7 @@ export default function App() {
     const phoneNumber = opportunity.contactPhone || enriched.phone || enriched.phoneNumber || phoneFromNotes || undefined;
     const sourceEvidence = (opportunity.fullPostText || opportunity.evidence || opportunity.problemSummary || "").slice(0, 1600);
     const isMapsLead = opportunity.sourcePlatform.includes("Google Maps");
+    const isContractLead = opportunity.classification === "contract_opportunity" || /software|contract|react|typescript|full-stack|automation/i.test(`${opportunity.industry} ${opportunity.title}`);
     const companyName = enriched.companyName || (isMapsLead ? opportunity.author : "") || opportunity.title;
     const contactName = enriched.contactName || (isMapsLead && !/unknown|decision maker/i.test(opportunity.author) ? opportunity.author : "");
     const companyOverview = [
@@ -981,29 +985,45 @@ export default function App() {
       contactName,
       contactRole: enriched.contactRole || "",
       phoneNumber,
-      niche: opportunity.industry || "Marketing agency",
+      niche: opportunity.industry || (isContractLead ? "Software Development & AI Automation" : "Marketing agency"),
       companyOverview,
-      targetPersonas: ["Agency owner", "Marketing director", "Hiring or training lead"],
+      targetPersonas: isContractLead
+        ? ["Founder / CTO", "Engineering Lead", "Operations Director"]
+        : ["Agency owner", "Marketing director", "Hiring or training lead"],
       sourcePlatform: opportunity.sourcePlatform,
       sourceUrl: opportunity.sourceUrl || opportunity.originalSourceLink,
       sourceEvidence,
       sourceTimestamp: opportunity.timestamp,
-      coldCallOpening: `Hi, this is Kathleen Casto with Krechet Academy. I came across a public ${opportunity.sourcePlatform} signal about ${opportunity.problemSummary || opportunity.title}. I wanted to ask whether practical onboarding for early-career marketers is something your team is working on. Is that within your role?`,
+      coldCallOpening: isContractLead
+        ? `Hi${contactName ? ` ${contactName.split(/\s+/)[0]}` : ""}, this is Kathleen Casto. I saw your ${opportunity.sourcePlatform} note about ${opportunity.title} and had one quick question about your timeline and stack.`
+        : `Hi${contactName ? ` ${contactName.split(/\s+/)[0]}` : ""}, this is Kathleen Casto with Krechet Academy. I came across a public ${opportunity.sourcePlatform} signal about ${opportunity.problemSummary || opportunity.title}. I wanted to ask whether practical onboarding for early-career marketers is something your team is working on—is that within your role?`,
       writtenMessage: opportunity.responseDraft || "",
-      diagnosticQuestions: opportunity.suggestedQuestions?.length ? opportunity.suggestedQuestions.slice(0, 5) : [
-        "How do you help junior marketers get hands-on practice before they manage live client campaigns?",
-        "Who owns onboarding and evaluating new marketing hires?",
-        "How many people might need practical training in the next six months?",
-        "What would a successful first cohort need to prove?"
-      ],
-      recommendedOffer: "Start with discovery. If it fits, the 10-seat Course 1 or Course 2 pack is $1,700 for a six-week course with two weeks of retake preparation. Both courses for one learner are $350. White-label pricing is scoped after confirming headcount, branding, hosting, and support needs.",
+      diagnosticQuestions: opportunity.suggestedQuestions?.length ? opportunity.suggestedQuestions.slice(0, 5) : (
+        isContractLead
+          ? [
+              "What is the one deliverable you need shipped first to unblock your team?",
+              "Have you already locked a timeline or budget range for a focused 1-to-2 week sprint?",
+              "Who else would review the scope or join a 10-minute technical walkthrough?"
+            ]
+          : [
+              "How do you help junior marketers get hands-on practice before they manage live client campaigns?",
+              "Who owns onboarding and evaluating new marketing hires?",
+              "How many people might need practical training in the next six months?",
+              "What would a successful first cohort need to prove?"
+            ]
+      ),
+      recommendedOffer: isContractLead
+        ? "1-week focused sprint ($2,500 with 50% deposit) or fixed-scope build/audit ($1,500–$5,000); confirm exact scope first."
+        : "Start with discovery. If it fits, the 10-seat Course 1 or Course 2 pack is $1,700 for a six-week course with two weeks of retake preparation. Both courses for one learner are $350. White-label pricing is scoped after confirming headcount, branding, hosting, and support needs.",
       keyPainPoints: [opportunity.problemSummary, opportunity.painLevelExplanation, opportunity.evidence].filter(Boolean),
-      callObjective: "Verify that the public signal is relevant, identify who handles early-career hiring or training, understand headcount and timing, and recommend a seat pack only if it fits. Scope white-label requests individually.",
+      callObjective: isContractLead
+        ? "Verify the active technical need, confirm scope/timeline, and either land the sprint kickoff or book a 10-minute demo callback."
+        : "Verify that the public signal is relevant, identify who handles early-career hiring or training, understand headcount and timing, and either recommend a seat pack or book a 10-minute demo callback.",
       buyerSignalsToListenFor: [
-        "Direct questions about price, seats, start dates, or rollout",
-        "Specific hiring volume, onboarding delays, or senior-staff training burden",
+        "Direct questions about price, seats, timeline, or rollout",
+        "Specific hiring volume, onboarding delays, or engineering backlog",
         "Decision authority, budget owner, and a stated timeline",
-        "Objections or lack of fit; distinguish these from polite interest"
+        "Interest in a 10-minute demo callback or next step"
       ]
     };
 
@@ -1015,7 +1035,9 @@ export default function App() {
       });
       const result = await response.json();
       if (!response.ok || !result.handoffUrl) throw new Error(result.error || "Could not open Live Interview Assist.");
-      pendingWindow.location.replace(result.handoffUrl);
+      const launchUrl = new URL(result.handoffUrl);
+      if (mode) launchUrl.searchParams.set("mode", mode);
+      pendingWindow.location.replace(launchUrl.toString());
       setSelectedOpp(null);
     } catch (error) {
       pendingWindow.close();
@@ -2821,6 +2843,7 @@ export default function App() {
         onSelectOpportunity={setSelectedOpp}
         onTriggerLocalProspectScan={handlePacLocalProspectScan}
         onTriggerLeadSweep={handlePacLeadSweep}
+        onStartCallAssist={handleSendToLiveAssist}
       />
 
       {/* Ollama Local Qwen2.5 Tunnel Configuration Modal */}
