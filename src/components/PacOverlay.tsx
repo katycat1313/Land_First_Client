@@ -2773,10 +2773,15 @@ registerProcessor('pcm-processor', PCMProcessor);
   }, [inputMode, useDeepgram, hasServerEnvKey]);
 
   const speakText = (text: string) => {
-    if (isSpeakerMutedRef.current) return;
+    if (isSpeakerMutedRef.current) {
+      setPacStatus(inputMode === "voice" ? "listening" : "idle");
+      return;
+    }
     const activeKeyAvailable = hasServerEnvKey;
-    if ((speechEngine === "deepgram" || useDeepgram) && activeKeyAvailable) {
+    const liveDeepgramReady = dgConnectionStatus === "connected" && dgReadyRef.current;
+    if ((speechEngine === "deepgram" || useDeepgram) && activeKeyAvailable && liveDeepgramReady) {
       console.log("[P.A.C.] Speech handled natively by Deepgram Voice Agent (Browser Web Speech API bypassed).");
+      setPacStatus(inputMode === "voice" ? "listening" : "idle");
       return;
     }
 
