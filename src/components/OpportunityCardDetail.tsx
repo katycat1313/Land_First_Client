@@ -20,7 +20,7 @@ interface OpportunityCardDetailProps {
   gmailToken: string | null;
   onGmailLogin: () => Promise<void>;
   onGmailLogout: () => Promise<void>;
-  onStartCallAssist: (opportunity: Opportunity) => Promise<void>;
+  onStartCallAssist: (opportunity: Opportunity) => Promise<{ handoffUrl: string; popupBlocked: boolean } | void>;
 }
 
 export default function OpportunityCardDetail({ 
@@ -61,6 +61,7 @@ export default function OpportunityCardDetail({
   const [isSendingReply, setIsSendingReply] = useState(false);
   const [isStartingCallAssist, setIsStartingCallAssist] = useState(false);
   const [callAssistError, setCallAssistError] = useState("");
+  const [callAssistHandoffUrl, setCallAssistHandoffUrl] = useState("");
 
   // NEW: Solution Options & Pricing tab state
   const [activeLeftTab, setActiveLeftTab] = useState<'original' | 'dossier' | 'pricing'>('original');
@@ -387,8 +388,12 @@ export default function OpportunityCardDetail({
               onClick={async () => {
                 setIsStartingCallAssist(true);
                 setCallAssistError("");
+                setCallAssistHandoffUrl("");
                 try {
-                  await onStartCallAssist(opportunity);
+                  const res = await onStartCallAssist(opportunity);
+                  if (res && res.popupBlocked && res.handoffUrl) {
+                    setCallAssistHandoffUrl(res.handoffUrl);
+                  }
                 } catch (error: any) {
                   setCallAssistError(error?.message || "Could not open Live Interview Assist.");
                 } finally {
@@ -416,6 +421,23 @@ export default function OpportunityCardDetail({
         {callAssistError && (
           <div className="px-6 py-2 text-xs text-rose-200 bg-rose-950/70 border-b border-rose-900" role="alert">
             {callAssistError}
+          </div>
+        )}
+        {callAssistHandoffUrl && (
+          <div className="px-6 py-2.5 text-xs text-emerald-100 bg-emerald-950/80 border-b border-emerald-700/70 flex flex-wrap items-center justify-between gap-2" role="status">
+            <span>Pop-up was blocked by browser — click to open the handed-off call brief:</span>
+            <a
+              href={callAssistHandoffUrl}
+              target="_blank"
+              rel="noreferrer"
+              onClick={() => {
+                setCallAssistHandoffUrl("");
+                onClose();
+              }}
+              className="px-3 py-1 rounded bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold"
+            >
+              Open Live Call Assist ↗
+            </a>
           </div>
         )}
 

@@ -954,10 +954,11 @@ export default function App() {
   const handleSendToLiveAssist = async (
     opportunity: Opportunity,
     mode?: 'practice' | 'live' | 'demo'
-  ) => {
+  ): Promise<{ handoffUrl: string; popupBlocked: boolean }> => {
     const pendingWindow = window.open("about:blank", "_blank");
-    if (!pendingWindow) throw new Error("Allow pop-ups for this site, then try again.");
-    pendingWindow.opener = null;
+    if (pendingWindow) {
+      pendingWindow.opener = null;
+    }
 
     const enriched = opportunity as Opportunity & {
       companyName?: string;
@@ -1037,10 +1038,17 @@ export default function App() {
       if (!response.ok || !result.handoffUrl) throw new Error(result.error || "Could not open Live Interview Assist.");
       const launchUrl = new URL(result.handoffUrl);
       if (mode) launchUrl.searchParams.set("mode", mode);
-      pendingWindow.location.replace(launchUrl.toString());
-      setSelectedOpp(null);
+      const finalUrl = launchUrl.toString();
+      if (pendingWindow && !pendingWindow.closed) {
+        pendingWindow.location.replace(finalUrl);
+        setSelectedOpp(null);
+        return { handoffUrl: finalUrl, popupBlocked: false };
+      }
+      return { handoffUrl: finalUrl, popupBlocked: true };
     } catch (error) {
-      pendingWindow.close();
+      if (pendingWindow && !pendingWindow.closed) {
+        pendingWindow.close();
+      }
       throw error;
     }
   };

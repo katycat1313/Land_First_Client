@@ -28,7 +28,7 @@ interface PacOverlayProps {
   onSelectOpportunity?: (opp: Opportunity | null) => void;
   onTriggerLocalProspectScan?: (location: string, category: string, signalFilters?: string[]) => Promise<{ success: boolean; count: number; error?: string }>;
   onTriggerLeadSweep?: (query: string, location: string) => Promise<{ success: boolean; count: number; newCount: number; sources?: string[]; error?: string }>;
-  onStartCallAssist?: (opp: Opportunity, mode?: 'practice' | 'live' | 'demo') => Promise<void>;
+  onStartCallAssist?: (opp: Opportunity, mode?: 'practice' | 'live' | 'demo') => Promise<{ handoffUrl: string; popupBlocked: boolean } | void>;
 }
 
 export default function PacOverlay({
