@@ -3084,6 +3084,7 @@ export default function App() {
       {/* P.A.C. Intelligent Co-founder Overlay Widget */}
       <PacOverlay
         opportunities={opportunities}
+        searchSector={discoverySector}
         gmailToken={gmailToken}
         gmailUser={gmailUser}
         onRefreshOpportunities={fetchData}

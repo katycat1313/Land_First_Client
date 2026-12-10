@@ -20,6 +20,7 @@ const safeParseJSON = (value: string): Record<string, any> => {
 
 interface PacOverlayProps {
   opportunities: Opportunity[];
+  searchSector?: string;
   gmailToken: string | null;
   gmailUser: any;
   onRefreshOpportunities?: () => void;
@@ -36,6 +37,7 @@ interface PacOverlayProps {
 
 export default function PacOverlay({
   opportunities,
+  searchSector = "Marketing agency",
   gmailToken,
   gmailUser,
   onRefreshOpportunities,
@@ -3426,8 +3428,13 @@ registerProcessor('pcm-processor', PCMProcessor);
       captureCurrentScreenFrame();
     }
 
-    // IF Deepgram voice agent WebSocket is active and connected, inject user message
+    // Search requests must reach the server-side public search; ordinary voice turns can use Deepgram directly.
+    const isSearchRequest = /^(?:(?:hey\s+)?pac[,:]?\s*)?(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?(?:i\s+want\s+you\s+to\s+)?(?:search(?:\s+for)?|find|look\s+for|look\s+up|scan(?:\s+for)?|research|identify)\b/i.test(currentMsg)
+      || /\b(?:search|find|look\s+for|scan(?:\s+for)?)\b.{0,120}\b(?:posts?|threads?|discussions?|prospects?|leads?|mentions?|hiring|agencies|developers?)\b/i.test(currentMsg);
+
+    // IF Deepgram voice agent WebSocket is active and connected, inject non-search messages directly.
     if (
+      !isSearchRequest &&
       dgSocketRef.current &&
       dgSocketRef.current.readyState === WebSocket.OPEN &&
       dgReadyRef.current &&
@@ -3456,6 +3463,7 @@ registerProcessor('pcm-processor', PCMProcessor);
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           message: currentMsg,
+          searchSector,
           attachments: attachmentsForTurn,
           history: messages.map(m => ({ role: m.role === "user" ? "user" : "model", text: m.text })),
           screenFrame: lastCapturedFrame, // base64 payload
