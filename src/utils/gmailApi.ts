@@ -55,8 +55,32 @@ export function getMessageBody(message: any): string {
 // Parse headers to get a specific header value
 export function getHeader(message: any, name: string): string {
   const headers = message.payload?.headers || [];
-  const found = headers.find((h: any) => h.name.toLowerCase() === name.toLowerCase());
+  const found = headers.find((h: any) => typeof h?.name === "string" && h.name.toLowerCase() === name.toLowerCase());
   return found ? found.value : "";
+}
+
+/** Ask the authenticated server to validate a commercial message, check the
+ * durable suppression list, and append the required sender/opt-out details. */
+export async function prepareCommercialEmail(
+  to: string,
+  subject: string,
+  bodyText: string,
+  senderEmail?: string
+): Promise<{ bodyText: string; replyTo: string }> {
+  const appPassword = typeof window !== "undefined" ? localStorage.getItem("app_password") || "" : "";
+  const response = await fetch("/api/outreach/email-preflight", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-app-password": appPassword
+    },
+    body: JSON.stringify({ to, subject, bodyText, senderEmail })
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || !result.approved || typeof result.bodyText !== "string" || typeof result.replyTo !== "string") {
+    throw new Error(result.error || "The server could not approve this commercial email.");
+  }
+  return { bodyText: result.bodyText, replyTo: result.replyTo };
 }
 
 /**
@@ -68,11 +92,19 @@ export async function sendGmailEmail(
   subject: string,
   body: string,
   threadId?: string,
-  inReplyToMessageId?: string
+  inReplyToMessageId?: string,
+  replyTo?: string
 ): Promise<{ messageId: string; threadId: string }> {
+  const normalizedTo = to.trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedTo)) throw new Error("Enter a valid recipient email address.");
+  if (!subject.trim() || /[\r\n]/.test(subject)) throw new Error("Email subject is missing or contains invalid header characters.");
+  if (replyTo && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(replyTo.trim()) || /[\r\n]/.test(replyTo))) {
+    throw new Error("The reply-to email address is invalid.");
+  }
   let headers: string[] = [
-    `To: ${to}`,
-    `Subject: ${subject}`,
+    `To: ${normalizedTo}`,
+    `Subject: ${subject.trim()}`,
+    ...(replyTo ? [`Reply-To: ${replyTo}`] : []),
     `Content-Type: text/plain; charset=utf-8`,
     `MIME-Version: 1.0`
   ];
@@ -142,7 +174,7 @@ export async function fetchGmailThread(
     // Estimate if message is outbound (sent by the user) by inspecting "from" header
     // In Gmail REST API, the user's messages have labelIds containing "SENT"
     const labels = msg.labelIds || [];
-    const isOutbound = labels.includes("SENT") || fromHeader.toLowerCase().includes("me") || fromHeader.toLowerCase().includes("katycat1313@gmail.com");
+    const isOutbound = labels.includes("SENT");
 
     return {
       id: msg.id,

@@ -2,6 +2,7 @@ import { GoogleGenAI } from "@google/genai";
 import dotenv from "dotenv";
 
 dotenv.config();
+dotenv.config({ path: ".env.local" });
 
 export const GEMINI_GENERATE_MODEL = process.env.GEMINI_GENERATE_MODEL || "gemini-3.8-flash";
 export const GEMINI_LIVE_MODEL = process.env.GEMINI_LIVE_MODEL || "gemini-3.8-live";
@@ -16,8 +17,33 @@ export let llmConfig = {
   useSlingshot: false
 };
 
+function readEnvSetting(name: string): string | undefined {
+  const processValue = process.env[name];
+  if (typeof processValue === "string" && processValue.length > 0) return processValue;
+  const workerEnv = (globalThis as any).__workerEnv;
+  if (workerEnv && typeof workerEnv === "object" && typeof workerEnv[name] === "string") {
+    return workerEnv[name];
+  }
+  return undefined;
+}
+
+export function isConfiguredOllamaUrl(baseUrl?: string): boolean {
+  const normalized = (baseUrl || "").trim().toLowerCase();
+  if (!normalized) return false;
+  if (normalized.includes("your-ollama-tunnel.trycloudflare.com") || normalized.includes("your-subdomain.trycloudflare.com")) {
+    return false;
+  }
+  const isWorker = typeof (globalThis as any).WebSocketPair !== "undefined";
+  if (isWorker && (normalized.includes("localhost") || normalized.includes("127.0.0.1"))) {
+    return false;
+  }
+  return true;
+}
+
 export const getGeminiClient = () => {
-  const configuredKey = process.env.GEMINI_API_KEY || process.env.GEMINI_LIVE_API_KEY;
+  const configuredKey = readEnvSetting("GEMINI_API_KEY")
+    || readEnvSetting("GEMINI_LIVE_API_KEY")
+    || readEnvSetting("GEMINI_LIVE_API");
   const apiKey = configuredKey
     ?.trim()
     .replace(/^Bearer\s+/i, "")
@@ -62,6 +88,8 @@ export async function generateSemanticQueries(targetSector: string, keyword: str
 
     const sectorAudienceFocus = targetSector === "Marketing agency"
       ? `Marketing-agency focus: Search specifically for first-person posts by agency owners, founders, partners, directors, department heads, account directors, operations leads, or other people who can influence purchasing. Target posts describing an active operational problem or explicitly asking for recommendations, tools, services, vendors, advice, or a better way to work. Prioritize client reporting, approvals, campaign handoffs, scope creep, lead qualification, attribution, account management, content review, capacity planning, and retaining clients. Exclude posts by people merely promoting an agency or selling a product.`
+      : /Voice Receptionist|Front Desk|Auto Repair|Law Firms|Salons/i.test(targetSector)
+      ? `Voice-receptionist focus: Search for first-person complaints, questions, or frustrations from business owners, office managers, contractors, clinic staff, or customers about missed calls, unanswered phones, long hold times, bad answering services, after-hours emergency dispatch, front-desk overwhelm, appointment no-shows, or receptionist turnover.`
       : "";
 
     const keywordList = keyword
@@ -98,6 +126,36 @@ export async function generateSemanticQueries(targetSector: string, keyword: str
   }
 
   const sectorKeywords: Record<string, string[]> = {
+    "Voice Receptionist (Missed Calls & Answering)": [
+      "missed calls losing customers small business",
+      "answering service terrible unreliable complaint",
+      "front desk overwhelmed phone ringing nonstop",
+      "after hours calls going to voicemail"
+    ],
+    "Dental, Medical & Vet Front Desk": [
+      "dental front desk overwhelmed missed patient calls",
+      "veterinary clinic receptionist turnover phone",
+      "patients complaining on hold forever clinic",
+      "appointment scheduling phone tag clinic"
+    ],
+    "Auto Repair, Towing & Locksmiths": [
+      "auto repair shop missing calls while working",
+      "towing dispatch after hours missed call",
+      "locksmith answering service overpriced",
+      "mechanic shop phone ringing nonstop front desk"
+    ],
+    "Law Firms, CPAs & Clinics (Intake)": [
+      "law firm intake calls missed after hours",
+      "answering service for attorneys terrible",
+      "client complaining nobody answers phone office",
+      "receptionist sick out office calls piling up"
+    ],
+    "Salons, Spas & Wellness Booking": [
+      "hair salon missing booking calls while with clients",
+      "medspa front desk overwhelmed phone calls",
+      "appointment no show reminder phone call",
+      "receptionist rude complain customer salon"
+    ],
     "Home Service Contractors (HVAC/Plumbing)": [
       "hvac dispatch software headache",
       "plumber lost invoice spreadsheet",
@@ -352,7 +410,7 @@ export async function generateUnifiedLLM({
     }
   }
 
-  if (provider === "ollama" || provider === "auto") {
+  if (provider === "ollama" || (provider === "auto" && isConfiguredOllamaUrl(llmConfig.baseUrl))) {
     try {
       console.log(`[LLM Unified] Requesting generation via Ollama Qwen2.5 (${llmConfig.baseUrl})...`);
       const result = await callOllamaLLM({

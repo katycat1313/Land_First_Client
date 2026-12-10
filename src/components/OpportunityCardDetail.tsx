@@ -5,10 +5,11 @@ import {
   Layers, Lightbulb, ShieldAlert, Award, Calendar, RefreshCw, 
   Flame, Gauge, DollarSign, PenTool, ClipboardList, HelpCircle,
   MessageSquare, Send, Mail, User, ArrowUp, ArrowDown, Share2, Bookmark,
-  Camera, Image, Upload
+  Camera, Image, Upload, PhoneCall
 } from "lucide-react";
 import { User as FirebaseUser } from "firebase/auth";
-import { fetchGmailThread, sendGmailEmail } from "../utils/gmailApi";
+import { fetchGmailThread, prepareCommercialEmail, sendGmailEmail } from "../utils/gmailApi";
+import { getFallbackSolutionOptions } from "../utils/solutionOptions";
 
 interface OpportunityCardDetailProps {
   opportunity: Opportunity;
@@ -19,6 +20,7 @@ interface OpportunityCardDetailProps {
   gmailToken: string | null;
   onGmailLogin: () => Promise<void>;
   onGmailLogout: () => Promise<void>;
+  onStartCallAssist: (opportunity: Opportunity) => Promise<{ handoffUrl: string; popupBlocked: boolean } | void>;
 }
 
 export default function OpportunityCardDetail({ 
@@ -29,7 +31,8 @@ export default function OpportunityCardDetail({
   gmailUser,
   gmailToken,
   onGmailLogin,
-  onGmailLogout
+  onGmailLogout,
+  onStartCallAssist
 }: OpportunityCardDetailProps) {
   const [status, setStatus] = useState<Opportunity["status"]>(opportunity.status);
   const [notes, setNotes] = useState(opportunity.notes || "");
@@ -56,91 +59,17 @@ export default function OpportunityCardDetail({
   const [threadError, setThreadError] = useState("");
   const [quickReplyText, setQuickReplyText] = useState("");
   const [isSendingReply, setIsSendingReply] = useState(false);
+  const [isStartingCallAssist, setIsStartingCallAssist] = useState(false);
+  const [callAssistError, setCallAssistError] = useState("");
+  const [callAssistHandoffUrl, setCallAssistHandoffUrl] = useState("");
 
   // NEW: Solution Options & Pricing tab state
   const [activeLeftTab, setActiveLeftTab] = useState<'original' | 'dossier' | 'pricing'>('original');
   const [showErrorPopup, setShowErrorPopup] = useState(true);
   
-  // Backwards-compatible options list fallback
-  const getFallbackOptions = (): any[] => {
-    const isHighPain = opportunity.painLevel === "High";
-    const baseScore = opportunity.opportunityScore || 80;
-    return [
-      {
-        id: `${opportunity.id}-opt-1`,
-        rank: 1,
-        title: "⚡ Custom Dedicated MVP (One-Time Build + Maintenance Combo)",
-        type: "custom",
-        description: `A custom-tailored private application built precisely to automate this bottleneck: ${opportunity.possibleSolution || "automated processing"}. Integrates cleanly with their legacy folder schemas, custom sheets, or EHR workflows.`,
-        techStackSuggested: "React, Node.js, Tailwind, SQLite, Gemini AI",
-        oneTimeFee: isHighPain ? 2500 : 1200,
-        subscriptionFee: isHighPain ? 99 : 49,
-        consultingFee: 0,
-        timeToBuild: "7-10 days",
-        difficulty: opportunity.difficulty || "Medium",
-        feasibilityScore: Math.min(95, Math.max(40, baseScore + 5)),
-        pros: [
-          "100% custom-built for their exact EHR, folder templates, or spreadsheet structures",
-          "No redundant generic features to overwhelm their staff",
-          "High security with optional local-only databases"
-        ],
-        cons: [
-          "Upfront development investment required",
-          "Requires maintenance for custom servers if not hosting serverless"
-        ]
-      },
-      {
-        id: `${opportunity.id}-opt-2`,
-        rank: 2,
-        title: "🛰️ Multi-User Product Platform (SaaS / Subscription Only)",
-        type: "saas",
-        description: `A standard multi-tenant subscription software for the ${opportunity.industry || "general"} market. Solve this recurring headache with zero upfront fees. Best if thousands of other small operators face this exact same bottleneck.`,
-        techStackSuggested: "Next.js, Prisma, PostgreSQL, Stripe API for automated billing",
-        oneTimeFee: 0,
-        subscriptionFee: isHighPain ? 149 : 79,
-        consultingFee: 0,
-        timeToBuild: "14-20 days",
-        difficulty: "Hard",
-        feasibilityScore: Math.min(95, Math.max(35, baseScore - 10)),
-        pros: [
-          "Zero setup cost or initial budget barrier",
-          "Instant registration and ready to run in minutes",
-          "Continuous product updates and feature rollouts at no extra cost"
-        ],
-        cons: [
-          "Cannot support deep, hyper-specific custom modifications for a single office",
-          "The customer must adjust their documents or workflows to fit the SaaS templates"
-        ]
-      },
-      {
-        id: `${opportunity.id}-opt-3`,
-        rank: 3,
-        title: "🤝 Done-With-You Consulting & Low-Code Orchestration (Monthly Retainer Combo)",
-        type: "consulting",
-        description: "Fast setup connecting their existing software (e.g. Google Drive, Zapier, Make.com) and creating personalized automated pipelines. We handle configuration, staff training, and ongoing monthly optimization.",
-        techStackSuggested: "Zapier / Make.com, Airtable, Google Workspace, custom scripts",
-        oneTimeFee: 400,
-        subscriptionFee: 29, // basic hosting/tasks
-        consultingFee: isHighPain ? 200 : 120, // consulting/retainer per month
-        timeToBuild: "2-4 days",
-        difficulty: "Easy",
-        feasibilityScore: Math.min(95, Math.max(45, baseScore + 15)),
-        pros: [
-          "Extremely fast to launch (often live within 72 hours)",
-          "Leverages their current tool stack with zero code complexity",
-          "Includes active training for their clinic/firm administrators"
-        ],
-        cons: [
-          "Relies heavily on third-party pricing (Zapier/Make task usage fees)",
-          "Low-code flows are prone to breakage if external SaaS interfaces change"
-        ]
-      }
-    ];
-  };
-
-  const solutionOptions = opportunity.solutionOptions && opportunity.solutionOptions.length > 0 
-    ? opportunity.solutionOptions 
-    : getFallbackOptions();
+  // Legacy stored suggestions included invented rates, stacks, and delivery dates.
+  // Use the shared, unpriced discovery concepts until an owner validates a real proposal.
+  const solutionOptions = getFallbackSolutionOptions(opportunity);
 
   const [selectedOptionId, setSelectedOptionId] = useState<string>(solutionOptions[0]?.id);
   const activeOption = solutionOptions.find(o => o.id === selectedOptionId) || solutionOptions[0];
@@ -149,20 +78,20 @@ export default function OpportunityCardDetail({
   const [overrideOneTime, setOverrideOneTime] = useState<number | null>(null);
   const [overrideSub, setOverrideSub] = useState<number | null>(null);
   const [overrideConsulting, setOverrideConsulting] = useState<number | null>(null);
-  const [estimatedClients, setEstimatedClients] = useState<number>(10);
+  const [estimatedClients, setEstimatedClients] = useState<number>(1);
 
   // Sync pricing overrides when selected option changes
   React.useEffect(() => {
     if (activeOption) {
-      setOverrideOneTime(activeOption.oneTimeFee);
-      setOverrideSub(activeOption.subscriptionFee);
-      setOverrideConsulting(activeOption.consultingFee);
+      setOverrideOneTime(activeOption.oneTimeFee ?? 0);
+      setOverrideSub(activeOption.subscriptionFee ?? 0);
+      setOverrideConsulting(activeOption.consultingFee ?? 0);
     }
   }, [selectedOptionId]);
 
-  const currentOneTime = overrideOneTime !== null ? overrideOneTime : (activeOption?.oneTimeFee || 0);
-  const currentSub = overrideSub !== null ? overrideSub : (activeOption?.subscriptionFee || 0);
-  const currentConsulting = overrideConsulting !== null ? overrideConsulting : (activeOption?.consultingFee || 0);
+  const currentOneTime = overrideOneTime !== null ? overrideOneTime : (activeOption?.oneTimeFee ?? 0);
+  const currentSub = overrideSub !== null ? overrideSub : (activeOption?.subscriptionFee ?? 0);
+  const currentConsulting = overrideConsulting !== null ? overrideConsulting : (activeOption?.consultingFee ?? 0);
 
   // Totals calculations
   const totalUpfront = currentOneTime * estimatedClients;
@@ -172,9 +101,9 @@ export default function OpportunityCardDetail({
 
   const handleResetPricing = () => {
     if (activeOption) {
-      setOverrideOneTime(activeOption.oneTimeFee);
-      setOverrideSub(activeOption.subscriptionFee);
-      setOverrideConsulting(activeOption.consultingFee);
+      setOverrideOneTime(activeOption.oneTimeFee ?? 0);
+      setOverrideSub(activeOption.subscriptionFee ?? 0);
+      setOverrideConsulting(activeOption.consultingFee ?? 0);
     }
   };
 
@@ -237,11 +166,15 @@ export default function OpportunityCardDetail({
 
     setIsSendingEmail(true);
     try {
+      const approved = await prepareCommercialEmail(recipientEmail, emailSubject, draft, gmailUser?.email || undefined);
       const result = await sendGmailEmail(
         gmailToken,
         recipientEmail,
         emailSubject,
-        draft
+        approved.bodyText,
+        undefined,
+        undefined,
+        approved.replyTo
       );
 
       // Successfully sent! Now update CRM status to 'Contacted' and store Gmail identifiers
@@ -251,7 +184,14 @@ export default function OpportunityCardDetail({
         gmailThreadId: result.threadId,
         gmailMessageId: result.messageId,
         gmailSentTo: recipientEmail,
-        gmailLastSynced: new Date().toISOString()
+        gmailLastSynced: new Date().toISOString(),
+        contactedDate: new Date().toISOString(),
+        outreachProof: {
+          platform: "Email",
+          recipient: recipientEmail,
+          messageText: approved.bodyText,
+          sentAt: new Date().toISOString()
+        }
       };
 
       // Set internal state so the view switches to Conversation Stream
@@ -272,20 +212,28 @@ export default function OpportunityCardDetail({
 
   const handleSendQuickReply = async () => {
     if (!gmailToken || !opportunity.gmailThreadId || !quickReplyText.trim()) return;
+    const replyRecipient = opportunity.gmailSentTo || recipientEmail;
+    if (!replyRecipient || !replyRecipient.includes("@")) {
+      alert("A valid recipient address is required to send this reply.");
+      return;
+    }
+    if (!window.confirm(`Send this reply to ${replyRecipient} via Gmail?`)) return;
 
     setIsSendingReply(true);
     try {
       const lastMsg = gmailMessages[gmailMessages.length - 1];
       const replySubject = emailSubject.startsWith("Re:") ? emailSubject : `Re: ${emailSubject}`;
       const lastMsgId = lastMsg?.id;
+      const approved = await prepareCommercialEmail(replyRecipient, replySubject, quickReplyText, gmailUser?.email || undefined);
 
       await sendGmailEmail(
         gmailToken,
-        opportunity.gmailSentTo || recipientEmail,
+        replyRecipient,
         replySubject,
-        quickReplyText,
+        approved.bodyText,
         opportunity.gmailThreadId,
-        lastMsgId
+        lastMsgId,
+        approved.replyTo
       );
 
       setQuickReplyText("");
@@ -311,13 +259,8 @@ export default function OpportunityCardDetail({
         responseDraft: draft,
         suggestedQuestions: questions,
         valueAdditionIdeas: valueIdeas,
-        outreachProof: (opportunity.outreachProof || proofScreenshot) ? {
-          platform: opportunity.outreachProof?.platform || opportunity.sourcePlatform,
-          recipient: opportunity.outreachProof?.recipient || opportunity.author,
-          messageText: opportunity.outreachProof?.messageText || draft,
-          sentAt: opportunity.outreachProof?.sentAt || new Date().toISOString(),
-          screenshotUrl: proofScreenshot
-        } : undefined
+        // Saving notes or a draft must not create evidence that outreach was sent.
+        outreachProof: opportunity.outreachProof
       };
       await onSave(updatedOpp);
       setSaveSuccess(true);
@@ -330,6 +273,7 @@ export default function OpportunityCardDetail({
   };
 
   const handleMarkSentAndLog = async () => {
+    if (!window.confirm("Did you already send this message yourself? This only records your confirmation; it will not send anything.")) return;
     setIsLoggingMessage(true);
     try {
       const today = new Date().toLocaleDateString();
@@ -341,6 +285,14 @@ export default function OpportunityCardDetail({
         ...opportunity,
         status: "Contacted",
         notes: updatedNotes,
+        contactedDate: new Date().toISOString(),
+        outreachProof: {
+          platform: opportunity.sourcePlatform || "Manual outreach",
+          recipient: opportunity.author || "Unknown recipient",
+          messageText: draft,
+          sentAt: new Date().toISOString(),
+          screenshotUrl: proofScreenshot
+        },
         followUpDate: followUpDate || undefined,
         responseDraft: draft,
         suggestedQuestions: questions,
@@ -432,6 +384,30 @@ export default function OpportunityCardDetail({
               <span>Open Thread</span>
               <ExternalLink size={13} />
             </a>
+            <button
+              onClick={async () => {
+                setIsStartingCallAssist(true);
+                setCallAssistError("");
+                setCallAssistHandoffUrl("");
+                try {
+                  const res = await onStartCallAssist(opportunity);
+                  if (res && res.popupBlocked && res.handoffUrl) {
+                    setCallAssistHandoffUrl(res.handoffUrl);
+                  }
+                } catch (error: any) {
+                  setCallAssistError(error?.message || "Could not open Live Interview Assist.");
+                } finally {
+                  setIsStartingCallAssist(false);
+                }
+              }}
+              disabled={isStartingCallAssist}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:text-white bg-emerald-900/50 hover:bg-emerald-800/70 rounded border border-emerald-700/70 transition"
+              id="open-live-call-assist-btn"
+              type="button"
+            >
+              <PhoneCall size={13} className={isStartingCallAssist ? "animate-pulse" : ""} />
+              <span>{isStartingCallAssist ? "Opening Live Assist…" : "Send to Live Call Assist"}</span>
+            </button>
             <button 
               onClick={onClose}
               className="p-1.5 hover:bg-slate-800 rounded text-slate-400 hover:text-slate-200 transition"
@@ -441,6 +417,29 @@ export default function OpportunityCardDetail({
             </button>
           </div>
         </div>
+
+        {callAssistError && (
+          <div className="px-6 py-2 text-xs text-rose-200 bg-rose-950/70 border-b border-rose-900" role="alert">
+            {callAssistError}
+          </div>
+        )}
+        {callAssistHandoffUrl && (
+          <div className="px-6 py-2.5 text-xs text-emerald-100 bg-emerald-950/80 border-b border-emerald-700/70 flex flex-wrap items-center justify-between gap-2" role="status">
+            <span>Pop-up was blocked by browser — click to open the handed-off call brief:</span>
+            <a
+              href={callAssistHandoffUrl}
+              target="_blank"
+              rel="noreferrer"
+              onClick={() => {
+                setCallAssistHandoffUrl("");
+                onClose();
+              }}
+              className="px-3 py-1 rounded bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold"
+            >
+              Open Live Call Assist ↗
+            </a>
+          </div>
+        )}
 
         {/* Scrollable Content Splitter */}
         <div className="flex-1 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-slate-800">
@@ -467,7 +466,7 @@ export default function OpportunityCardDetail({
                 }`}
                 id="tab-original-btn"
               >
-                💬 Live Post Preview
+                {opportunity.contractDetails ? "📄 Listing Details" : "💬 Live Post Preview"}
               </button>
               <button
                 onClick={() => setActiveLeftTab('dossier')}
@@ -480,7 +479,7 @@ export default function OpportunityCardDetail({
               >
                 📋 13-Point Pain Dossier
               </button>
-              <button
+              {!opportunity.contractDetails && <button
                 onClick={() => setActiveLeftTab('pricing')}
                 className={`pb-2 px-4 text-xs font-bold uppercase tracking-wider border-b-2 transition ${
                   activeLeftTab === 'pricing' 
@@ -490,7 +489,7 @@ export default function OpportunityCardDetail({
                 id="tab-pricing-btn"
               >
                 💰 Solutions & Pricing
-              </button>
+              </button>}
             </div>
 
             {activeLeftTab === 'original' ? (
@@ -506,16 +505,24 @@ export default function OpportunityCardDetail({
                           opportunity.sourcePlatform.includes("Hacker News") ? "bg-amber-500/10 text-amber-500" :
                           "bg-sky-500/10 text-sky-400"
                         }`}>
-                          {opportunity.sourcePlatform.includes("Reddit") ? "reddit / community" : "hn / discussion"}
+                          {opportunity.contractDetails ? opportunity.sourcePlatform : opportunity.sourcePlatform.includes("Reddit") ? "reddit / community" : "hn / discussion"}
                         </span>
-                        <span className="text-slate-500 font-mono text-[11px]">Posted by</span>
-                        <span className="text-slate-300 font-mono font-bold text-[11px]">u/{opportunity.author}</span>
+                        <span className="text-slate-500 font-mono text-[11px]">{opportunity.contractDetails ? "Company" : "Posted by"}</span>
+                        <span className="text-slate-300 font-mono font-bold text-[11px]">{opportunity.contractDetails ? opportunity.author : `u/${opportunity.author}`}</span>
                       </div>
-                      <span className="text-[10px] text-emerald-400 font-mono flex items-center gap-1">
+                      {!opportunity.contractDetails && <span className="text-[10px] text-emerald-400 font-mono flex items-center gap-1">
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
                         100% Authentic Signal
-                      </span>
+                      </span>}
                     </div>
+
+                    {opportunity.contractDetails && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                        <div className="rounded bg-slate-950 p-3"><span className="text-slate-500">Type</span><div className="text-slate-200 mt-1">{opportunity.contractDetails.employmentType}</div></div>
+                        <div className="rounded bg-slate-950 p-3"><span className="text-slate-500">Location</span><div className="text-slate-200 mt-1">{opportunity.contractDetails.location}</div></div>
+                        <div className="rounded bg-slate-950 p-3"><span className="text-slate-500">Compensation</span><div className="text-slate-200 mt-1">{opportunity.contractDetails.compensation}</div></div>
+                      </div>
+                    )}
 
                     <div className="space-y-3">
                       <h3 className="text-md font-semibold text-white tracking-tight">
@@ -542,20 +549,20 @@ export default function OpportunityCardDetail({
                       </button>
 
                       <a
-                        href={opportunity.sourceUrl}
+                        href={opportunity.contractDetails?.applicationUrl || opportunity.sourceUrl}
                         target="_blank"
                         rel="noreferrer"
                         referrerPolicy="no-referrer"
                         className="text-xs text-sky-400 hover:text-sky-300 flex items-center gap-1 font-semibold transition"
                       >
-                        <span>Inspect Live Discussion</span>
+                        <span>{opportunity.contractDetails ? "View listing / apply" : "Inspect Live Discussion"}</span>
                         <ExternalLink size={13} />
                       </a>
                     </div>
                   </div>
 
                   {/* 100% Authenticity and Safe Linking Guarantee Box */}
-                  <div className="p-5 rounded-xl border border-slate-800 bg-slate-900/30 space-y-3">
+                  {!opportunity.contractDetails && <div className="p-5 rounded-xl border border-slate-800 bg-slate-900/30 space-y-3">
                     <h4 className="text-xs font-bold tracking-wider font-mono text-slate-300 uppercase">
                       Platform Authenticity Shield
                     </h4>
@@ -565,7 +572,7 @@ export default function OpportunityCardDetail({
                     <p className="text-xs text-slate-400 leading-relaxed">
                       To inspect secondary comments, view real-time upvotes, or reply directly to this poster, click <a href={opportunity.sourceUrl} target="_blank" rel="noreferrer" className="text-sky-400 hover:underline font-semibold">Inspect Live Discussion</a>. This opens the original, secure target thread in a browser tab using your native platform sessions.
                     </p>
-                  </div>
+                  </div>}
 
                 </div>
               </div>
@@ -687,7 +694,7 @@ export default function OpportunityCardDetail({
               <div className="space-y-6 animate-fade-in" id="left-tab-pricing">
                 {/* Section explanation */}
                 <p className="text-xs text-slate-400 leading-relaxed">
-                  Below are <strong className="text-emerald-400">ranked software fix options</strong> tailored for this problem, covering different architectural options and flexible monetization models (combining setup fees, regular SaaS subscriptions, and professional consulting). You can adjust sliders to calculate your customized potential return!
+                  These are <strong className="text-emerald-400">discussion concepts</strong>, not validated proposals. Confirm the need, integrations, security requirements, delivery capacity, and pricing before presenting an option. The model below is scenario arithmetic, not a sales forecast.
                 </p>
 
                 {/* Rank Selector Cards */}
@@ -727,11 +734,11 @@ export default function OpportunityCardDetail({
                           {activeOption.title}
                         </h4>
                         <span className="text-[10px] font-mono text-slate-400 mt-1 block">
-                          Suggested Tech Stack: <strong className="text-slate-200">{activeOption.techStackSuggested}</strong>
+                          Unverified implementation note: <strong className="text-slate-200">{activeOption.techStackSuggested}</strong>
                         </span>
                       </div>
                       <div className="text-right">
-                        <span className="text-[10px] font-mono text-slate-500 block">EST. BUILD TIME</span>
+                        <span className="text-[10px] font-mono text-slate-500 block">SCOPE STATUS</span>
                         <span className="text-xs font-bold text-emerald-400">{activeOption.timeToBuild}</span>
                       </div>
                     </div>
@@ -760,21 +767,21 @@ export default function OpportunityCardDetail({
                       </div>
                     </div>
 
-                    {/* suggested base pricing display */}
+                    {/* Unpriced concept until discovery */}
                     <div className="pt-3 border-t border-slate-800/80">
-                      <span className="text-[10px] text-slate-400 font-mono tracking-wider uppercase block mb-2">Original AI Suggested Pricing</span>
+                      <span className="text-[10px] text-slate-400 font-mono tracking-wider uppercase block mb-2">Pricing Status</span>
                       <div className="grid grid-cols-3 gap-2 text-center">
                         <div className="p-2 bg-slate-950/60 rounded border border-slate-800/80">
                           <span className="text-[9px] text-slate-500 font-mono block">One-Time Setup</span>
-                          <span className="text-sm font-bold text-slate-200">${activeOption.oneTimeFee}</span>
+                          <span className="text-sm font-bold text-slate-200">Not scoped</span>
                         </div>
                         <div className="p-2 bg-slate-950/60 rounded border border-slate-800/80">
-                          <span className="text-[9px] text-slate-500 font-mono block">SaaS Subscription</span>
-                          <span className="text-sm font-bold text-slate-200">${activeOption.subscriptionFee}/mo</span>
+                          <span className="text-[9px] text-slate-500 font-mono block">Monthly Software</span>
+                          <span className="text-sm font-bold text-slate-200">Not scoped</span>
                         </div>
                         <div className="p-2 bg-slate-950/60 rounded border border-slate-800/80">
-                          <span className="text-[9px] text-slate-500 font-mono block">Consulting Retainer</span>
-                          <span className="text-sm font-bold text-slate-200">${activeOption.consultingFee}/mo</span>
+                          <span className="text-[9px] text-slate-500 font-mono block">Support or Consulting</span>
+                          <span className="text-sm font-bold text-slate-200">Not scoped</span>
                         </div>
                       </div>
                     </div>
@@ -785,15 +792,18 @@ export default function OpportunityCardDetail({
                 <div className="p-5 rounded-xl bg-gradient-to-br from-slate-950 to-slate-900 border border-emerald-500/20 space-y-4">
                   <div className="flex justify-between items-center">
                     <h4 className="text-xs font-bold text-white uppercase font-mono tracking-wider flex items-center gap-1.5">
-                      💰 Interactive Profit Modeler
+                      💰 Illustrative Revenue Scenario
                     </h4>
                     <button
                       onClick={handleResetPricing}
                       className="text-[10px] font-mono text-emerald-400 hover:text-emerald-300 flex items-center gap-1"
                     >
-                      <RefreshCw size={10} /> Reset to Suggestion
+                      <RefreshCw size={10} /> Reset scenario
                     </button>
                   </div>
+                  <p className="text-[10px] text-amber-200 bg-amber-950/20 border border-amber-500/20 rounded-lg px-3 py-2">
+                    This only multiplies the values you enter. It excludes expenses, payment fees, taxes, churn, labor, and delivery costs, so it is not profit or a forecast.
+                  </p>
 
                   {/* Sliders Grid */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
@@ -850,7 +860,7 @@ export default function OpportunityCardDetail({
 
                     <div className="space-y-1">
                       <div className="flex justify-between text-slate-300 font-medium">
-                        <span>Estimated Active Clients</span>
+                        <span>Potential customers in scenario</span>
                         <span className="text-emerald-400 font-mono font-bold">{estimatedClients}</span>
                       </div>
                       <input 
@@ -862,26 +872,26 @@ export default function OpportunityCardDetail({
                         onChange={(e) => setEstimatedClients(Number(e.target.value))}
                         className="w-full accent-emerald-500 bg-slate-800 h-1.5 rounded-lg cursor-pointer"
                       />
-                      <span className="text-[9px] text-slate-500">Number of clinics/CPAs/developers you project to sign up</span>
+                      <span className="text-[9px] text-slate-500">A manual scenario input, not a forecast or actual pipeline count</span>
                     </div>
                   </div>
 
                   {/* Financial projections widget */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-slate-800/60">
                     <div className="p-3 bg-slate-900 rounded border border-slate-800 text-center">
-                      <span className="text-[9px] text-slate-500 font-mono block">Upfront Cash</span>
+                      <span className="text-[9px] text-slate-500 font-mono block">Scenario Upfront Revenue</span>
                       <span className="text-sm font-mono font-bold text-slate-100">${totalUpfront.toLocaleString()}</span>
                     </div>
                     <div className="p-3 bg-slate-900 rounded border border-slate-800 text-center">
-                      <span className="text-[9px] text-slate-500 font-mono block">Monthly MRR</span>
+                      <span className="text-[9px] text-slate-500 font-mono block">Scenario Monthly Gross</span>
                       <span className="text-sm font-mono font-bold text-emerald-400">${mrr.toLocaleString()}</span>
                     </div>
                     <div className="p-3 bg-slate-900 rounded border border-slate-800 text-center">
-                      <span className="text-[9px] text-slate-500 font-mono block">Annual ARR</span>
+                      <span className="text-[9px] text-slate-500 font-mono block">Scenario Annualized Gross</span>
                       <span className="text-sm font-mono font-bold text-sky-400">${arr.toLocaleString()}</span>
                     </div>
                     <div className="p-3 bg-slate-900 rounded border border-emerald-500/30 text-center bg-emerald-500/5">
-                      <span className="text-[9px] text-emerald-500 font-mono block">Est. Year 1 Value</span>
+                      <span className="text-[9px] text-emerald-500 font-mono block">Scenario Year-One Gross</span>
                       <span className="text-sm font-mono font-bold text-emerald-300">${totalYearOne.toLocaleString()}</span>
                     </div>
                   </div>
@@ -1128,7 +1138,7 @@ export default function OpportunityCardDetail({
                   <summary className="p-3 text-xs font-semibold text-slate-400 hover:text-white cursor-pointer select-none flex items-center justify-between">
                     <span className="flex items-center gap-1.5">
                       <MessageSquare size={13} className="text-slate-400" />
-                      <span>{opportunity.gmailThreadId ? "Manual Deep Links (Backup)" : "Direct Platform Dispatcher"}</span>
+                      <span>{opportunity.gmailThreadId ? "Open Source Link" : "Manual Outreach Draft"}</span>
                     </span>
                     <span className="text-[10px] text-slate-500 font-mono uppercase group-open:hidden">Expand</span>
                     <span className="text-[10px] text-slate-500 font-mono uppercase hidden group-open:inline">Collapse</span>
@@ -1146,91 +1156,40 @@ export default function OpportunityCardDetail({
                       </div>
                     </div>
 
-                    <div className="p-3 bg-emerald-500/5 rounded-lg border border-emerald-500/10 text-[10px] leading-relaxed text-slate-300">
-                      <span className="font-bold text-emerald-400 flex items-center gap-1 mb-1">
-                        🔒 Safe Browser-Native Deep Linking
-                      </span>
-                      Clicking these opens official platforms in a secure browser tab, allowing you to DM them directly under your active accounts.
+                    <div className="p-3 bg-slate-900/70 rounded-lg border border-slate-700 text-[10px] leading-relaxed text-slate-300">
+                      Copy the draft and review the original source. The app does not send social messages or mark a lead contacted when you open a link.
                     </div>
 
                     <div className="grid grid-cols-1 gap-2 pt-1">
-                      {opportunity.sourcePlatform.includes("Reddit") && (
-                        <button
-                          onClick={() => {
-                            const cleanAuthor = (opportunity.author || "")
-                              .replace(/^https?:\/\/(www\.)?reddit\.com\/(u|user)\//i, "")
-                              .replace(/^\/?(u|user)\//i, "")
-                              .replace(/^@/, "")
-                              .replace(/\/$/, "")
-                              .trim();
+                      <button
+                        onClick={async () => {
+                          if (!opportunity.sourceUrl || !/^https?:\/\//i.test(opportunity.sourceUrl)) {
+                            alert("There is no verified source URL on this lead.");
+                            return;
+                          }
+                          try {
+                            await navigator.clipboard.writeText(draft);
+                          } catch {
+                            alert("Clipboard access failed. Copy the draft manually before opening the source.");
+                            return;
+                          }
+                          window.open(opportunity.sourceUrl, "_blank", "noopener,noreferrer");
+                          alert("Draft copied and source opened. Review platform rules and send manually if appropriate. CRM status was not changed.");
+                        }}
+                        className="w-full py-1.5 px-3 bg-sky-600 hover:bg-sky-500 text-white font-semibold text-xs rounded flex items-center justify-center gap-1.5 transition cursor-pointer"
+                      >
+                        <ExternalLink size={12} />
+                        <span>Copy Draft & Open Verified Source</span>
+                      </button>
 
-                            const isPlaceholder = !cleanAuthor || cleanAuthor === "[deleted]" || cleanAuthor === "AutoModerator" || cleanAuthor.includes("Atom_User") || cleanAuthor.includes("Reddit_User") || cleanAuthor.toLowerCase() === "user";
-
-                            const pmUrl = !isPlaceholder
-                              ? `https://www.reddit.com/message/compose/?to=${encodeURIComponent(cleanAuthor)}&subject=${encodeURIComponent("Regarding your workflow challenge")}&message=${encodeURIComponent(draft)}`
-                              : (opportunity.sourceUrl || "https://reddit.com");
-
-                            // Open window synchronously to avoid popup blockers
-                            window.open(pmUrl, '_blank');
-
-                            try {
-                              navigator.clipboard.writeText(draft);
-                            } catch (e) {}
-
-                            handleMarkSentAndLog();
-                          }}
-                          className="w-full py-1.5 px-3 bg-orange-600 hover:bg-orange-500 text-white font-semibold text-xs rounded flex items-center justify-center gap-1.5 transition cursor-pointer shadow-sm"
-                        >
-                          <Send size={12} />
-                          <span>Launch Direct PM on Reddit & Log</span>
-                        </button>
-                      )}
-
-                      {opportunity.sourcePlatform.includes("Hacker News") && (
-                        <div className="space-y-1.5">
-                          <button
-                            onClick={async () => {
-                              try {
-                                await navigator.clipboard.writeText(draft);
-                              } catch (e) {}
-                              window.open(opportunity.sourceUrl, '_blank');
-                              handleMarkSentAndLog();
-                            }}
-                            className="w-full py-1.5 px-3 bg-amber-600 hover:bg-amber-500 text-white font-semibold text-xs rounded flex items-center justify-center gap-1.5 transition cursor-pointer"
-                          >
-                            <ExternalLink size={12} />
-                            <span>Copy Draft & Reply on HN Thread</span>
-                          </button>
-                          <p className="text-[9px] text-slate-500 text-center leading-normal italic">
-                            Hacker News replies are public. DMs are not supported.
-                          </p>
-                        </div>
-                      )}
-
-                      {!opportunity.sourcePlatform.includes("Reddit") && !opportunity.sourcePlatform.includes("Hacker News") && (
-                        <button
-                          onClick={async () => {
-                            try {
-                              await navigator.clipboard.writeText(draft);
-                            } catch (e) {}
-                            window.open(opportunity.sourceUrl || `mailto:${opportunity.author}@example.com?subject=Regarding your workflow challenge&body=${encodeURIComponent(draft)}`, '_blank');
-                            handleMarkSentAndLog();
-                          }}
-                          className="w-full py-1.5 px-3 bg-sky-600 hover:bg-sky-500 text-white font-semibold text-xs rounded flex items-center justify-center gap-1.5 transition cursor-pointer"
-                        >
-                          <Mail size={12} />
-                          <span>Copy Draft & Open Source Link</span>
-                        </button>
-                      )}
-
-                      {/* Immediate CRM Send & Log tracking */}
+                      {/* Explicit owner confirmation only; this button does not send. */}
                       <button
                         onClick={handleMarkSentAndLog}
                         disabled={isLoggingMessage}
                         className="w-full py-1.5 px-3 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs rounded flex items-center justify-center gap-1.5 transition border border-emerald-500/20 cursor-pointer"
                       >
                         {isLoggingMessage ? <RefreshCw size={12} className="animate-spin" /> : <Check size={12} />}
-                        <span>{logSuccess ? "Logged in CRM!" : "Log Outreach Sent in CRM"}</span>
+                        <span>{logSuccess ? "Owner Confirmation Logged" : "I Already Sent This — Log It"}</span>
                       </button>
                     </div>
                   </div>

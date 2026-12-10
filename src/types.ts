@@ -5,12 +5,12 @@ export interface SolutionOption {
   type: 'automation' | 'mvp' | 'integration' | 'consulting' | 'custom' | 'saas';
   description: string;
   techStackSuggested: string;
-  oneTimeFee: number; // e.g. 1500 for a build charge
-  subscriptionFee: number; // e.g. 49/mo
-  consultingFee: number; // e.g. 150/hr or 500/mo retainer
-  timeToBuild: string; // e.g., "3 days", "2 weeks"
+  oneTimeFee: number | null;
+  subscriptionFee: number | null;
+  consultingFee: number | null;
+  timeToBuild: string;
   difficulty: 'Easy' | 'Medium' | 'Hard';
-  feasibilityScore: number; // 0-100
+  feasibilityScore: number | null;
   pros: string[];
   cons: string[];
 }
@@ -46,7 +46,14 @@ export interface Opportunity {
   valueAdditionIdeas: string[];
   
   // Post Classification (Help Seeker vs Solution Sharer vs Noise)
-  classification?: 'help_seeker' | 'solution_sharer' | 'noise';
+  classification?: 'help_seeker' | 'solution_sharer' | 'noise' | 'contract_opportunity';
+  contractDetails?: {
+    employmentType: string;
+    location: string;
+    compensation: string;
+    applicationUrl: string;
+    postedAt: string;
+  };
   
   // Personal Lead Tracking & CRM
   status: 'New' | 'Saved' | 'Contacted' | 'Replied' | 'In Discussion' | 'Potential Product' | 'Archived';
@@ -54,6 +61,7 @@ export interface Opportunity {
   followUpDate?: string; // ISO string or YYYY-MM-DD
   contactedDate?: string;
   contactEmail?: string;
+  contactPhone?: string;
   lastInteraction?: string;
   estimatedDealValue?: number;
 
@@ -79,7 +87,7 @@ export interface Opportunity {
     sent: boolean;
   }[];
 
-  // Multi-option solution paths & detailed billing estimates (one-time build fee, subscription, etc.)
+  // Discussion concepts. Pricing and delivery estimates require verified owner input.
   solutionOptions?: SolutionOption[];
   fullPostText?: string;
 

@@ -143,7 +143,7 @@ export const SocialPostingCalendar: React.FC<SocialPostingCalendarProps> = ({ on
   const [zoomImageUrl, setZoomImageUrl] = useState<string | null>(null);
 
   const apiFetch = async (url: string, options: RequestInit = {}) => {
-    const savedPassword = typeof window !== 'undefined' ? (localStorage.getItem("app_password") || "Big$$grl1986") : "Big$$grl1986";
+    const savedPassword = typeof window !== 'undefined' ? (localStorage.getItem("app_password") || "") : "";
     const headers = new Headers(options.headers || {});
     if (savedPassword) {
       headers.set("x-app-password", savedPassword);
@@ -270,7 +270,7 @@ export const SocialPostingCalendar: React.FC<SocialPostingCalendarProps> = ({ on
         const data = await res.json();
         if (data.posts) {
           setPosts(data.posts);
-          alert("🚀 P.A.C. successfully generated a 7-day thought leadership campaign! Click any date on the calendar to view, edit, or publish.");
+          alert("P.A.C. prepared seven post drafts. Review each one, then approve and publish or schedule it yourself on the platform.");
         }
       }
     } catch (err: any) {
@@ -385,38 +385,42 @@ export const SocialPostingCalendar: React.FC<SocialPostingCalendarProps> = ({ on
   // Save changes to selected post
   const handleSavePostChanges = async () => {
     if (!selectedPost) return;
-
-    const updatedList = posts.map(p => p.id === selectedPost.id ? selectedPost : p);
-    if (!posts.some(p => p.id === selectedPost.id)) {
-      updatedList.push(selectedPost);
-    }
-    setPosts(updatedList);
-
-    // Save to backend
     try {
-      await apiFetch("/api/social-campaigns/approve", {
+      const res = await apiFetch("/api/social-campaigns/save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: selectedPost.id, updatedPost: selectedPost })
+        body: JSON.stringify({ post: selectedPost })
       });
-    } catch (e) {}
-
-    setIsEditingModalOpen(false);
-    setIsNewPostModalOpen(false);
+      const data = await res.json();
+      if (!res.ok || !data.post) throw new Error(data.error || "Could not save this draft.");
+      setPosts(prev => prev.some(post => post.id === data.post.id)
+        ? prev.map(post => post.id === data.post.id ? data.post : post)
+        : [data.post, ...prev]);
+      setSelectedPost(data.post);
+      setCalendarError("");
+      setIsEditingModalOpen(false);
+      setIsNewPostModalOpen(false);
+    } catch (error: any) {
+      setCalendarError(error.message || "Could not save this draft.");
+    }
   };
 
-  // Delete post
-  const handleDeletePost = (id: string) => {
-    if (!confirm("Are you sure you want to remove this scheduled post?")) return;
-    setPosts(posts.filter(p => p.id !== id));
-    setIsEditingModalOpen(false);
+  const handleDeletePost = async (id: string) => {
+    if (!confirm("Remove this post draft from the calendar?")) return;
+    try {
+      const res = await apiFetch(`/api/social-campaigns/${encodeURIComponent(id)}`, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not remove this draft.");
+      setPosts(prev => prev.filter(post => post.id !== id));
+      setIsEditingModalOpen(false);
+      setCalendarError("");
+    } catch (error: any) {
+      setCalendarError(error.message || "Could not remove this draft.");
+    }
   };
 
-  // Direct 1-Click Launch into Social Platform
-  const handleLaunchDirectPublish = (post: SocialPost) => {
-    // 1. Copy text to clipboard
-    navigator.clipboard.writeText(post.content);
-
+  // Open a platform composer for manual review; this app does not publish/schedule there.
+  const handleOpenComposer = async (post: SocialPost) => {
     let url = "";
     const p = (post.platform || "").toLowerCase();
 
@@ -427,13 +431,19 @@ export const SocialPostingCalendar: React.FC<SocialPostingCalendarProps> = ({ on
     } else if (p.includes("facebook") || p.includes("meta") || p.includes("instagram")) {
       url = "https://business.facebook.com/latest/composer";
     } else if (p.includes("reddit")) {
-      url = `https://www.reddit.com/r/smallbusiness/submit?title=${encodeURIComponent("Practical workflow automation blueprint")}&text=${encodeURIComponent(post.content)}`;
+      url = "https://www.reddit.com/";
     } else {
       url = "https://publish.buffer.com/compose";
     }
 
-    window.open(url, "_blank");
-    alert(`📋 Post content copied to clipboard!\n\nOpened ${post.platform} scheduler in a new tab. Paste (⌘+V / Ctrl+V) and set schedule for ${post.scheduledDate}.`);
+    try {
+      await navigator.clipboard.writeText(post.content);
+    } catch {
+      alert("Clipboard access failed. Copy the post text manually before opening the platform.");
+      return;
+    }
+    window.open(url, "_blank", "noopener,noreferrer");
+    alert(`Draft copied and ${post.platform} opened. Review the text and platform rules, then publish or schedule it yourself for ${post.scheduledDate}. Nothing was posted by this app.`);
   };
 
   // Render a continuity-locked Runway multi-shot video
@@ -680,7 +690,7 @@ export const SocialPostingCalendar: React.FC<SocialPostingCalendarProps> = ({ on
       {/* Free Social Schedulers Launcher Bar */}
       <div className="px-4 py-2.5 bg-[#04221f]/90 border border-teal-500/30 rounded-xl flex items-center justify-between text-xs font-mono text-teal-200 overflow-x-auto gap-4 shadow-sm">
         <span className="shrink-0 font-bold text-teal-400 flex items-center gap-1.5">
-          <Share2 size={13} /> 1-Click Social Connectors:
+          <Share2 size={13} /> Open a platform composer:
         </span>
         <div className="flex items-center gap-3 shrink-0">
           <a
@@ -916,7 +926,7 @@ export const SocialPostingCalendar: React.FC<SocialPostingCalendarProps> = ({ on
             </div>
           ))}
           {selectedDayPosts.map(post => (
-            <button key={post.id} type="button" onClick={() => handleOpenPost(post)} className="flex w-full items-center gap-3 rounded-xl border border-blue-500/30 bg-blue-950/30 p-3 text-left text-xs text-blue-100 hover:bg-blue-900/40"><Share2 size={14} /><span className="font-bold">Publish on {post.platform}</span><span className="truncate opacity-60">{post.content || "Draft post"}</span></button>
+            <button key={post.id} type="button" onClick={() => handleOpenPost(post)} className="flex w-full items-center gap-3 rounded-xl border border-blue-500/30 bg-blue-950/30 p-3 text-left text-xs text-blue-100 hover:bg-blue-900/40"><Share2 size={14} /><span className="font-bold">Post draft for {post.platform}</span><span className="truncate opacity-60">{post.content || "Draft post"}</span></button>
           ))}
         </div>
       </div>
@@ -958,7 +968,7 @@ export const SocialPostingCalendar: React.FC<SocialPostingCalendarProps> = ({ on
               <div className="flex items-center gap-2 font-mono">
                 <Edit3 className="text-cyan-400" size={16} />
                 <h3 className="text-sm font-bold text-white uppercase tracking-wider">
-                  {isNewPostModalOpen ? "Schedule New Social Post" : "Edit & Publish Scheduled Post"}
+                  {isNewPostModalOpen ? "Create Social Post Draft" : "Edit Social Post Draft"}
                 </h3>
               </div>
               <button
@@ -972,7 +982,7 @@ export const SocialPostingCalendar: React.FC<SocialPostingCalendarProps> = ({ on
 
             {/* Modal Scrollable Body */}
             <div className="p-5 space-y-4 overflow-y-auto flex-1 scrollbar-thin">
-              {/* Platform & Scheduled Date Controls */}
+              {/* Platform & planned post date controls */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-[10px] font-mono uppercase font-bold text-teal-300 block mb-1">
@@ -993,7 +1003,7 @@ export const SocialPostingCalendar: React.FC<SocialPostingCalendarProps> = ({ on
 
                 <div>
                   <label className="text-[10px] font-mono uppercase font-bold text-teal-300 block mb-1">
-                    Scheduled Date (YYYY-MM-DD)
+                    Planned Post Date (YYYY-MM-DD)
                   </label>
                   <input
                     type="date"
@@ -1220,12 +1230,12 @@ export const SocialPostingCalendar: React.FC<SocialPostingCalendarProps> = ({ on
 
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => handleLaunchDirectPublish(selectedPost)}
+                  onClick={() => handleOpenComposer(selectedPost)}
                   className="px-3.5 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-slate-950 font-mono font-black text-xs rounded-lg transition shadow-md flex items-center gap-1.5 cursor-pointer active:scale-95"
                   type="button"
                 >
                   <Send size={12} />
-                  <span>Launch on {selectedPost.platform}</span>
+                  <span>Copy & Open {selectedPost.platform}</span>
                 </button>
 
                 <button
@@ -1234,7 +1244,7 @@ export const SocialPostingCalendar: React.FC<SocialPostingCalendarProps> = ({ on
                   type="button"
                 >
                   <Check size={13} />
-                  <span>Save Changes</span>
+                  <span>Save Draft</span>
                 </button>
               </div>
             </div>

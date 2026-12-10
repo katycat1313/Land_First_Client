@@ -4,7 +4,6 @@ import OpportunityCardDetail from "./components/OpportunityCardDetail";
 import PacOverlay from "./components/PacOverlay";
 import CrmLedgerView from "./components/CrmLedgerView";
 import AgentMemoryView from "./components/AgentMemoryView";
-import DeepProspectCard from "./components/DeepProspectCard";
 import OllamaTunnelModal from "./components/OllamaTunnelModal";
 import { 
   Sparkles, Search, SlidersHorizontal, Plus, RefreshCw, 
@@ -17,43 +16,60 @@ import {
 import { initAuth, googleSignIn, logout as googleLogout } from "./lib/firebaseAuth";
 import { User } from "firebase/auth";
 import PublicLandingView from "./components/PublicLandingView";
+import PublicLegalView from "./components/PublicLegalView";
 import { SocialPostingCalendar } from "./components/SocialPostingCalendar";
 
 type LocalProspectSignal = {
   placeId: string;
   name: string;
-  category: string;
   address: string;
-  mapsUrl: string;
+  mapsUrl?: string;
+  osmUrl?: string;
+  mapsSearchUrl?: string;
   websiteUrl: string | null;
   phone: string | null;
-  rating: number | null;
-  reviewCount: number;
-  photoCount: number;
-  hasHours: boolean;
-  hasDescription: boolean;
-  likelyUnclaimed: boolean;
-  unclaimedSignalCount: number;
-  profileSignals: LocalProfileSignalFilter[];
-  opportunityScore: number;
-  reasons: string[];
-  recentEvidence: Array<{ text: string; publishedAt: string; authorName: string; authorUri: string | null; signals: string[] }>;
+  openingHours?: string | null;
+  category?: string;
 };
 
-type LocalProfileSignalFilter = "incomplete_profile" | "likely_unclaimed" | "incorrect_information" | "missing_website" | "missing_phone" | "missing_hours" | "few_photos" | "missing_description" | "recent_complaints";
-type ClaimCheck = { status: "verified_unclaimed" | "claim_prompt_not_seen"; checkedAt: string };
+type FreeProspectResearchLink = {
+  label: string;
+  description: string;
+  url: string;
+};
 
-const LOCAL_PROFILE_FILTER_OPTIONS: Array<{ value: LocalProfileSignalFilter; label: string; detail: string }> = [
-  { value: "incomplete_profile", label: "Incomplete profile", detail: "At least one key profile field is missing" },
-  { value: "likely_unclaimed", label: "Possible unclaimed", detail: "Proxy: 3+ owner-managed fields are missing" },
-  { value: "incorrect_information", label: "Incorrect information", detail: "A review from the last 14 days explicitly reports it" },
-  { value: "missing_website", label: "No website", detail: "No website is listed" },
-  { value: "missing_phone", label: "No phone", detail: "No phone number is listed" },
-  { value: "missing_hours", label: "No hours", detail: "Detailed opening hours are missing" },
-  { value: "few_photos", label: "Few photos", detail: "Two or fewer profile photos" },
-  { value: "missing_description", label: "No description", detail: "No owner description is present" },
-  { value: "recent_complaints", label: "Recent service complaints", detail: "Matching raw review evidence within 14 days" }
-];
+const GOOGLE_PLACES_CATEGORIES = [
+  "HVAC contractor",
+  "plumber",
+  "roofer",
+  "landscaper",
+  "electrician",
+  "real estate agency",
+  "property management company",
+  "marketing agency",
+  "recruiting agency"
+] as const;
+
+const FREE_OSM_PROSPECT_CATEGORIES = [
+  "HVAC contractor",
+  "plumber",
+  "roofer",
+  "electrician",
+  "landscaper",
+  "dentist",
+  "veterinary clinic",
+  "chiropractor",
+  "medical clinic",
+  "hair salon",
+  "medspa / beauty salon",
+  "auto repair shop",
+  "towing service",
+  "locksmith",
+  "law office",
+  "real estate agency",
+  "property management company",
+  "cleaning service"
+] as const;
 
 export default function App() {
   const [appMode, setAppMode] = useState<'public' | 'dashboard'>('public');
@@ -105,7 +121,6 @@ export default function App() {
   const [isScraping, setIsScraping] = useState(false);
   const [scrapeError, setScrapeError] = useState("");
   const [showGuide, setShowGuide] = useState(true);
-  const [stealthMode, setStealthMode] = useState(true);
 
   // Bot Fleet & Crawler Strategy states
   const [botConfig, setBotConfig] = useState<any>(null);
@@ -157,16 +172,11 @@ export default function App() {
   const [isClearingAlerts, setIsClearingAlerts] = useState(false);
   const [localProspectLocation, setLocalProspectLocation] = useState("");
   const [localProspectCategory, setLocalProspectCategory] = useState("HVAC contractor");
-  const [localProspectFilters, setLocalProspectFilters] = useState<LocalProfileSignalFilter[]>([]);
+  const [localProspectProvider, setLocalProspectProvider] = useState<"free-osm" | "google-places">("free-osm");
   const [localProspectResults, setLocalProspectResults] = useState<LocalProspectSignal[]>([]);
+  const [freeResearchLinks, setFreeResearchLinks] = useState<FreeProspectResearchLink[]>([]);
   const [isScanningLocalProspects, setIsScanningLocalProspects] = useState(false);
   const [localProspectError, setLocalProspectError] = useState("");
-  const [localClaimChecks, setLocalClaimChecks] = useState<Record<string, ClaimCheck>>({});
-  const [deepProspectResults, setDeepProspectResults] = useState<any[]>([]);
-  const [isDeepScanning, setIsDeepScanning] = useState(false);
-  const [deepScanMode, setDeepScanMode] = useState(false); // toggle between basic and deep
-  const [deepScanError, setDeepScanError] = useState("");
-  const [deepScanMessage, setDeepScanMessage] = useState("");
 
   // AI Brainstorming Partner states
   const [partnerMessages, setPartnerMessages] = useState<Array<{ role: 'user' | 'model'; content: string }>>([
@@ -179,8 +189,10 @@ export default function App() {
   // AI Self-Learning states
   const [isSimulating, setIsSimulating] = useState(false);
   const [simulationResult, setSimulationResult] = useState<any>(null);
+  const [simulationError, setSimulationError] = useState("");
   const [isOptimizing, setIsOptimizing] = useState(false);
   const [optimizationResult, setOptimizationResult] = useState<any>(null);
+  const [optimizationError, setOptimizationError] = useState("");
 
   // Passcode / Password Protection states
   const [isAuthRequired, setIsAuthRequired] = useState(false);
@@ -237,7 +249,10 @@ export default function App() {
       }
     } catch (err) {
       console.error("Auth status check error:", err);
-      return true;
+      setIsAuthRequired(true);
+      setIsAppLocked(true);
+      setPasscodeError("Could not verify dashboard access. Refresh the page or check the server before signing in.");
+      return false;
     }
   };
 
@@ -261,7 +276,8 @@ export default function App() {
         setPasscodeError("");
         fetchData();
       } else {
-        setPasscodeError("Incorrect passcode. Please check your APP_PASSWORD in .env.");
+        const errorBody = await res.json().catch(() => ({}));
+        setPasscodeError(errorBody.error || "Incorrect passcode. Please check your APP_PASSWORD configuration.");
       }
     } catch (err: any) {
       setPasscodeError("Connection error while verifying passcode.");
@@ -327,56 +343,6 @@ export default function App() {
         setIsLoading(false);
       }
     });
-  }, []);
-
-  // Automated Daily Morning Sweep: Runs exactly once per day on initial app open
-  useEffect(() => {
-    const triggerDailySweepIfFirstOpen = async () => {
-      try {
-        const todayStr = new Date().toISOString().split("T")[0]; // e.g. "2026-08-16"
-        const lastSweepDate = localStorage.getItem("last_daily_sweep_date");
-
-        if (lastSweepDate !== todayStr) {
-          localStorage.setItem("last_daily_sweep_date", todayStr);
-          console.log(`[Daily Auto-Sweep] First open of the day (${todayStr}). Dispatching automated morning discovery sweep...`);
-
-          // Check if crawl is already running
-          const statusRes = await apiFetch("/api/crawl/status");
-          if (statusRes.ok) {
-            const status = await statusRes.json();
-            if (status.active) {
-              console.log("[Daily Auto-Sweep] Sweep already in progress. Skipping duplicate dispatch.");
-              return;
-            }
-          }
-
-          // Trigger automated morning sweep targeting high-priority marketing agencies & contractors
-          const triggerRes = await apiFetch("/api/bot-config/trigger-sweep", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              sector: "Marketing agency",
-              keyword: "CRM webhook automation workflow",
-              platform: "Reddit"
-            })
-          });
-
-          if (triggerRes.ok) {
-            setCrawlNotification("🌅 Good morning! P.A.C. Daily Morning Sweep initiated to discover today's top opportunities...");
-            setTimeout(() => setCrawlNotification(null), 9000);
-          }
-        }
-      } catch (err) {
-        console.error("[Daily Auto-Sweep] Error triggering morning sweep:", err);
-      }
-    };
-
-    // Trigger after initial app load settles
-    const timer = setTimeout(() => {
-      triggerDailySweepIfFirstOpen();
-    }, 2500);
-
-    return () => clearTimeout(timer);
   }, []);
 
   // Listen for Google Auth changes and restore session
@@ -498,6 +464,7 @@ export default function App() {
   const handleTriggerSimulation = async () => {
     if (isSimulating || opportunities.length === 0) return;
     setIsSimulating(true);
+    setSimulationError("");
 
     try {
       const res = await apiFetch("/api/learning/simulate", {
@@ -506,11 +473,11 @@ export default function App() {
         body: JSON.stringify({ opportunities })
       });
 
-      if (!res.ok) throw new Error("Simulation failed. Check backend.");
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "The role-play request failed. Try again or check the server status.");
       setSimulationResult(data);
     } catch (err: any) {
-      console.error(err);
+      setSimulationError(err.message || "The role-play request failed.");
     } finally {
       setIsSimulating(false);
     }
@@ -520,6 +487,7 @@ export default function App() {
   const handleTriggerOptimization = async () => {
     if (isOptimizing || opportunities.length === 0) return;
     setIsOptimizing(true);
+    setOptimizationError("");
 
     try {
       const res = await apiFetch("/api/learning/optimize", {
@@ -528,18 +496,12 @@ export default function App() {
         body: JSON.stringify({ opportunities })
       });
 
-      if (!res.ok) throw new Error("Optimization loop failed. Check API.");
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Feedback analysis failed. Try again or check the server status.");
       setOptimizationResult(data);
 
-      // Reload config to sync active changes instantly!
-      const botRes = await apiFetch("/api/bot-config");
-      if (botRes.ok) {
-        const botData = await botRes.json();
-        setBotConfig(botData);
-      }
     } catch (err: any) {
-      console.error(err);
+      setOptimizationError(err.message || "Feedback analysis failed.");
     } finally {
       setIsOptimizing(false);
     }
@@ -699,61 +661,68 @@ export default function App() {
     setIsScanningLocalProspects(true);
     setLocalProspectError("");
     setLocalProspectResults([]);
+    const isFreeOsm = localProspectProvider === "free-osm";
+    const endpoint = isFreeOsm ? "/api/local-prospects/free-scan" : "/api/local-prospects/scan";
     try {
-      const response = await apiFetch("/api/local-prospects/scan", {
+      const response = await apiFetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           location: localProspectLocation.trim(),
           category: localProspectCategory,
-          maxResults: 15,
-          signalFilters: localProspectFilters
+          maxResults: 15
         })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Local prospect scan failed.");
       setLocalProspectResults(data.results || []);
+      if (Array.isArray(data.researchLinks)) {
+        setFreeResearchLinks(data.researchLinks);
+      } else {
+        setFreeResearchLinks([]);
+      }
+      return { success: true, count: Array.isArray(data.results) ? data.results.length : 0 };
     } catch (error: any) {
-      setLocalProspectError(error.message || "Local prospect scan failed.");
+      const message = error.message || "Local prospect scan failed.";
+      setLocalProspectError(message);
+      return { success: false, count: 0, error: message };
     } finally {
       setIsScanningLocalProspects(false);
     }
   };
 
-  // High-priority no-website scan — established, contactable Places results only
-  const handleDeepProspectScan = async (location: string, category: string) => {
-    setLocalProspectLocation(location);
-    setLocalProspectCategory(category);
-    setIsDeepScanning(true);
-    setDeepScanError("");
-    setDeepScanMessage("");
-    setDeepProspectResults([]);
-    setDeepScanMode(true);
+  const handlePacLeadSweep = async (query: string, location: string) => {
+    setIsDiscovering(true);
+    setDiscoveryTrace([]);
+    setDiscoveryMessage(`Scanning public contract sources for ${query} (${location})...`);
     try {
-      const response = await apiFetch("/api/prospects/deep-scan", {
+      const response = await apiFetch("/api/contracts/discover", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ location: location.trim(), category, maxResults: 20 })
+        body: JSON.stringify({ query, location })
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Deep scan failed.");
-      setDeepProspectResults(data.results || []);
-      const verification = data.websiteVerification;
-      setDeepScanMessage(data.message || (data.results?.length
-        ? `${verification?.noCredibleSiteFound ?? 0} with no credible site found · ${verification?.foundOutsideGoogle ?? 0} site found outside Google · ${verification?.needsManualCheck ?? 0} need manual verification.`
-        : "No qualified no-website prospects found."));
+      if (!response.ok) throw new Error(data.error || `Discovery failed (HTTP ${response.status}).`);
+
+      const discovered = Array.isArray(data.opportunities) ? data.opportunities : [];
+      if (discovered.length) setOpportunities(previous => [...discovered, ...previous]);
+      const sources = (Array.isArray(data.sources) ? data.sources : []).map((item: any) =>
+        `${item.source}: ${item.count}${item.error ? ` (error: ${item.error})` : ""}`
+      );
+      setDiscoveryMessage(`Scan finished. ${data.resultCount || 0} listings found; ${data.newCount || 0} new.`);
+      return { success: true, count: Number(data.resultCount || 0), newCount: Number(data.newCount || 0), sources };
     } catch (error: any) {
-      setDeepScanError(error.message || "Deep prospect scan failed.");
+      const message = error.message || "Multi-platform discovery failed.";
+      setDiscoveryMessage(`Error: ${message}`);
+      return { success: false, count: 0, newCount: 0, error: message };
     } finally {
-      setIsDeepScanning(false);
+      setIsDiscovering(false);
     }
   };
 
-  const handlePacLocalProspectScan = async (location: string, category: string, signalFilters: string[] = []) => {
+  const handlePacLocalProspectScan = async (location: string, category: string) => {
     setLocalProspectLocation(location);
     setLocalProspectCategory(category);
-    const validFilters = signalFilters.filter((filter): filter is LocalProfileSignalFilter => LOCAL_PROFILE_FILTER_OPTIONS.some(option => option.value === filter));
-    setLocalProspectFilters(validFilters);
     setIsScanningLocalProspects(true);
     setLocalProspectError("");
     setLocalProspectResults([]);
@@ -761,15 +730,86 @@ export default function App() {
       const response = await apiFetch("/api/local-prospects/scan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ location: location.trim(), category, maxResults: 15, signalFilters: validFilters })
+        body: JSON.stringify({ location: location.trim(), category, maxResults: 15 })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Local prospect scan failed.");
       setLocalProspectResults(data.results || []);
+      return { success: true, count: Array.isArray(data.results) ? data.results.length : 0 };
     } catch (error: any) {
-      setLocalProspectError(error.message || "Local prospect scan failed.");
+      const message = error.message || "Local prospect scan failed.";
+      setLocalProspectError(message);
+      return { success: false, count: 0, error: message };
     } finally {
       setIsScanningLocalProspects(false);
+    }
+  };
+
+  const handlePacFreeLocalProspectScan = async (location: string, category: string) => {
+    setLocalProspectProvider("free-osm");
+    setLocalProspectLocation(location);
+    setLocalProspectCategory(category);
+    setIsScanningLocalProspects(true);
+    setLocalProspectError("");
+    setLocalProspectResults([]);
+    try {
+      const response = await apiFetch("/api/local-prospects/free-scan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ location: location.trim(), category, maxResults: 15 })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Free OpenStreetMap scan failed.");
+      setLocalProspectResults(data.results || []);
+      setFreeResearchLinks(Array.isArray(data.researchLinks) ? data.researchLinks : []);
+      return {
+        success: true,
+        count: Array.isArray(data.results) ? data.results.length : 0,
+        results: Array.isArray(data.results) ? data.results : []
+      };
+    } catch (error: any) {
+      const message = error.message || "Free OpenStreetMap scan failed.";
+      setLocalProspectError(message);
+      return { success: false, count: 0, error: message };
+    } finally {
+      setIsScanningLocalProspects(false);
+    }
+  };
+
+  const handlePacDiscoverySweep = async (params: {
+    sector: string;
+    keyword?: string;
+    discoveryMode?: "semantic" | "literal";
+  }) => {
+    setIsDiscovering(true);
+    setDiscoverySector(params.sector || "Voice Receptionist (Missed Calls & Answering)");
+    if (params.keyword !== undefined) setDiscoveryKeyword(params.keyword);
+    if (params.discoveryMode) setDiscoveryMode(params.discoveryMode);
+    setDiscoveryTrace([]);
+    setDiscoveryMessage(`P.A.C. launched autonomous AI discovery for "${params.sector}"...`);
+    try {
+      const response = await apiFetch("/api/opportunities/discover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sector: params.sector || "Voice Receptionist (Missed Calls & Answering)",
+          keyword: params.keyword || "",
+          discoveryMode: params.discoveryMode || "semantic"
+        })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Discovery failed.");
+      if (Array.isArray(data.trace)) setDiscoveryTrace(data.trace);
+      const list = Array.isArray(data.opportunities) ? data.opportunities : [];
+      await fetchData();
+      setDiscoveryMessage(`P.A.C. discovery finished: ${list.length} qualified lead(s) found.`);
+      return { success: true, count: list.length, trace: data.trace };
+    } catch (error: any) {
+      const msg = error?.message || "Discovery failed.";
+      setDiscoveryMessage(`Error: ${msg}`);
+      return { success: false, count: 0, error: msg };
+    } finally {
+      setIsDiscovering(false);
     }
   };
 
@@ -828,8 +868,7 @@ export default function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           url: scrapeUrl,
-          sourcePlatform: scrapePlatform,
-          stealthMode: stealthMode
+          sourcePlatform: scrapePlatform
         })
       });
 
@@ -1032,6 +1071,108 @@ export default function App() {
     return response.json();
   };
 
+  const handleSendToLiveAssist = async (
+    opportunity: Opportunity,
+    mode?: 'practice' | 'live' | 'demo'
+  ): Promise<{ handoffUrl: string; popupBlocked: boolean }> => {
+    const pendingWindow = window.open("about:blank", "_blank");
+    if (pendingWindow) {
+      pendingWindow.opener = null;
+    }
+
+    const enriched = opportunity as Opportunity & {
+      companyName?: string;
+      contactName?: string;
+      contactRole?: string;
+      phone?: string;
+      phoneNumber?: string;
+    };
+    const phoneFromNotes = opportunity.notes?.match(/Phone:\s*([^|\n]+)/i)?.[1]?.trim();
+    const phoneNumber = opportunity.contactPhone || enriched.phone || enriched.phoneNumber || phoneFromNotes || undefined;
+    const sourceEvidence = (opportunity.fullPostText || opportunity.evidence || opportunity.problemSummary || "").slice(0, 1600);
+    const isMapsLead = opportunity.sourcePlatform.includes("Google Maps");
+    const isContractLead = opportunity.classification === "contract_opportunity" || /software|contract|react|typescript|full-stack|automation/i.test(`${opportunity.industry} ${opportunity.title}`);
+    const companyName = enriched.companyName || (isMapsLead ? opportunity.author : "") || opportunity.title;
+    const contactName = enriched.contactName || (isMapsLead && !/unknown|decision maker/i.test(opportunity.author) ? opportunity.author : "");
+    const companyOverview = [
+      opportunity.problemSummary && `Reported problem: ${opportunity.problemSummary}`,
+      opportunity.whoIsExperiencing && `Who is affected: ${opportunity.whoIsExperiencing}`,
+      opportunity.currentSolutions && `Current workaround: ${opportunity.currentSolutions}`,
+      opportunity.painLevelExplanation && `Pain assessment: ${opportunity.painLevelExplanation}`
+    ].filter(Boolean).join("\n") || opportunity.title;
+
+    const prospect = {
+      targetName: companyName,
+      contactName,
+      contactRole: enriched.contactRole || "",
+      phoneNumber,
+      niche: opportunity.industry || (isContractLead ? "Software Development & AI Automation" : "Marketing agency"),
+      companyOverview,
+      targetPersonas: isContractLead
+        ? ["Founder / CTO", "Engineering Lead", "Operations Director"]
+        : ["Agency owner", "Marketing director", "Hiring or training lead"],
+      sourcePlatform: opportunity.sourcePlatform,
+      sourceUrl: opportunity.sourceUrl || opportunity.originalSourceLink,
+      sourceEvidence,
+      sourceTimestamp: opportunity.timestamp,
+      coldCallOpening: isContractLead
+        ? `Hi${contactName ? ` ${contactName.split(/\s+/)[0]}` : ""}, this is Kathleen Casto. I saw your ${opportunity.sourcePlatform} note about ${opportunity.title} and had one quick question about your timeline and stack.`
+        : `Hi${contactName ? ` ${contactName.split(/\s+/)[0]}` : ""}, this is Kathleen Casto with Krechet Academy. I came across a public ${opportunity.sourcePlatform} signal about ${opportunity.problemSummary || opportunity.title}. I wanted to ask whether practical onboarding for early-career marketers is something your team is working on—is that within your role?`,
+      writtenMessage: opportunity.responseDraft || "",
+      diagnosticQuestions: opportunity.suggestedQuestions?.length ? opportunity.suggestedQuestions.slice(0, 5) : (
+        isContractLead
+          ? [
+              "What is the one deliverable you need shipped first to unblock your team?",
+              "Have you already locked a timeline or budget range for a focused 1-to-2 week sprint?",
+              "Who else would review the scope or join a 10-minute technical walkthrough?"
+            ]
+          : [
+              "How do you help junior marketers get hands-on practice before they manage live client campaigns?",
+              "Who owns onboarding and evaluating new marketing hires?",
+              "How many people might need practical training in the next six months?",
+              "What would a successful first cohort need to prove?"
+            ]
+      ),
+      recommendedOffer: isContractLead
+        ? "1-week focused sprint ($2,500 with 50% deposit) or fixed-scope build/audit ($1,500–$5,000); confirm exact scope first."
+        : "Start with discovery. If it fits, the 10-seat Course 1 or Course 2 pack is $1,700 for a six-week course with two weeks of retake preparation. Both courses for one learner are $350. White-label pricing is scoped after confirming headcount, branding, hosting, and support needs.",
+      keyPainPoints: [opportunity.problemSummary, opportunity.painLevelExplanation, opportunity.evidence].filter(Boolean),
+      callObjective: isContractLead
+        ? "Verify the active technical need, confirm scope/timeline, and either land the sprint kickoff or book a 10-minute demo callback."
+        : "Verify that the public signal is relevant, identify who handles early-career hiring or training, understand headcount and timing, and either recommend a seat pack or book a 10-minute demo callback.",
+      buyerSignalsToListenFor: [
+        "Direct questions about price, seats, timeline, or rollout",
+        "Specific hiring volume, onboarding delays, or engineering backlog",
+        "Decision authority, budget owner, and a stated timeline",
+        "Interest in a 10-minute demo callback or next step"
+      ]
+    };
+
+    try {
+      const response = await apiFetch("/api/integrations/live-assist/handoff", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prospect })
+      });
+      const result = await response.json();
+      if (!response.ok || !result.handoffUrl) throw new Error(result.error || "Could not open Live Interview Assist.");
+      const launchUrl = new URL(result.handoffUrl);
+      if (mode) launchUrl.searchParams.set("mode", mode);
+      const finalUrl = launchUrl.toString();
+      if (pendingWindow && !pendingWindow.closed) {
+        pendingWindow.location.replace(finalUrl);
+        setSelectedOpp(null);
+        return { handoffUrl: finalUrl, popupBlocked: false };
+      }
+      return { handoffUrl: finalUrl, popupBlocked: true };
+    } catch (error) {
+      if (pendingWindow && !pendingWindow.closed) {
+        pendingWindow.close();
+      }
+      throw error;
+    }
+  };
+
   // Get unique lists for filter options
   const industries = ["All", ...Array.from(new Set(opportunities.map(o => o.industry)))];
   const platforms = ["All", ...Array.from(new Set(opportunities.map(o => o.sourcePlatform)))];
@@ -1078,6 +1219,8 @@ export default function App() {
   };
 
   if (appMode === "public") {
+    if (window.location.pathname === "/privacy") return <PublicLegalView page="privacy" />;
+    if (window.location.pathname === "/terms") return <PublicLegalView page="terms" />;
     return (
       <PublicLandingView
         onOpenFounderLogin={() => {
@@ -1353,15 +1496,19 @@ export default function App() {
                   onChange={(e) => setDiscoverySector(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded text-xs text-slate-200 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500/50 cursor-pointer"
                 >
+                  <option value="Voice Receptionist (Missed Calls & Answering)" className="bg-slate-950 text-slate-200">📞 Voice Receptionist (Missed Calls & Answering)</option>
+                  <option value="Dental, Medical & Vet Front Desk" className="bg-slate-950 text-slate-200">🦷 Dental, Medical & Vet Front Desk</option>
+                  <option value="Auto Repair, Towing & Locksmiths" className="bg-slate-950 text-slate-200">🚗 Auto Repair, Towing & Locksmiths</option>
+                  <option value="Law Firms, CPAs & Clinics (Intake)" className="bg-slate-950 text-slate-200">⚖️ Law Firms, CPAs & Clinics (Intake)</option>
+                  <option value="Salons, Spas & Wellness Booking" className="bg-slate-950 text-slate-200">💇 Salons, Spas & Wellness Booking</option>
+                  <option value="Home Service Contractors (HVAC/Plumbing)" className="bg-slate-950 text-slate-200">🔧 Home Service Contractors (HVAC/Plumbing)</option>
                   <option value="Marketing agency" className="bg-slate-950 text-slate-200">Marketing Agencies & Operations</option>
-                  <option value="Local Small Businesses" className="bg-slate-950 text-slate-200">Local Small Businesses (HVAC/Plumbing)</option>
                   <option value="Real Estate & Property Management" className="bg-slate-950 text-slate-200">Real Estate & Property Management</option>
                   <option value="Construction & Subcontracting" className="bg-slate-950 text-slate-200">Construction & Subcontracting</option>
                   <option value="Professional Services (Accounting/CPA/Law)" className="bg-slate-950 text-slate-200">Professional Services (Accounting/Law)</option>
                   <option value="Local Small Businesses" className="bg-slate-950 text-slate-200">Local Small Businesses</option>
                   <option value="Finance & Invoicing Workflows" className="bg-slate-950 text-slate-200">Finance & Invoicing Workflows</option>
                   <option value="E-commerce & Retail Logistics" className="bg-slate-950 text-slate-200">E-commerce & Logistics</option>
-                  <option value="Marketing agency" className="bg-slate-950 text-slate-200">Marketing agency</option>
                   <option value="Niche Hobby Forums / Communities" className="bg-slate-950 text-slate-200">Niche Hobby Communities</option>
                 </select>
               </div>
@@ -1407,6 +1554,25 @@ export default function App() {
                   <span className="text-[9px] font-mono text-indigo-400 bg-indigo-950/40 px-1.5 py-0.5 rounded">
                     List Mode Active
                   </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5 pb-1">
+                  {[
+                    { label: "📞 Missed Calls", value: "missed calls, voicemail, answering service, after hours calls" },
+                    { label: "😤 Front Desk", value: "front desk overwhelmed, receptionist rude, on hold forever, nobody answers" },
+                    { label: "📅 Booking / Intake", value: "appointment scheduling, phone tag, no show, intake calls" }
+                  ].map(preset => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        setDiscoverySector("Voice Receptionist (Missed Calls & Answering)");
+                        setDiscoveryKeyword(preset.value);
+                      }}
+                      className="px-2 py-0.5 rounded bg-indigo-950/50 hover:bg-indigo-900/60 border border-indigo-500/30 text-[10px] text-indigo-300 transition"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
                 </div>
                 <textarea
                   id="bulk-keywords-input"
@@ -1479,7 +1645,7 @@ export default function App() {
               <h2 className="text-sm font-bold uppercase tracking-wider font-mono text-[#a5eee2]">Pasted Signal Analyzer</h2>
             </div>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Found a juicy problem thread on Reddit, Twitter, or an email? Paste the raw text below. AI will instantly run a 13-point diagnostic.
+              Paste text you are authorized to analyze. Remove personal or confidential details first, and check the source platform’s rules before contacting anyone.
             </p>
 
             <form onSubmit={handleAnalyzeCustom} className="space-y-3">
@@ -1555,7 +1721,7 @@ export default function App() {
               <h2 className="text-sm font-bold uppercase tracking-wider font-mono text-sky-200">Custom URL Web Scraper</h2>
             </div>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Have a link to an active thread on BiggerPockets, ContractorTalk, or a blog? Paste it below to crawl, extract markdown, and analyze with AI automatically.
+              Analyze a publicly accessible page when you have permission to process it. Do not submit private, login-gated, or social-platform pages.
             </p>
 
             <form onSubmit={handleScrapeUrl} className="space-y-3">
@@ -1568,7 +1734,7 @@ export default function App() {
                   type="url"
                   value={scrapeUrl}
                   onChange={(e) => setScrapeUrl(e.target.value)}
-                  placeholder="e.g. https://www.contractortalk.com/threads/pain..."
+                  placeholder="e.g. https://www.example.com/public-article"
                   required
                   className="w-full px-3 py-2 bg-[#01070e] border border-[#93c5fd]/25 rounded text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:border-sky-500"
                 />
@@ -1586,20 +1752,6 @@ export default function App() {
                   placeholder="e.g. 'ContractorTalk Forum', 'BiggerPockets'"
                   className="w-full px-3 py-2 bg-[#01070e] border border-[#93c5fd]/25 rounded text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:border-sky-500"
                 />
-              </div>
-
-              <div className="flex items-start gap-2.5 pt-1">
-                <input
-                  type="checkbox"
-                  id="stealth-mode-chk"
-                  checked={stealthMode}
-                  onChange={(e) => setStealthMode(e.target.checked)}
-                  className="mt-0.5 rounded border-[#93c5fd]/25 bg-[#01070e] text-[#1185ac] focus:ring-0 focus:ring-offset-0"
-                />
-                <label htmlFor="stealth-mode-chk" className="text-[11px] text-slate-300 leading-tight cursor-pointer select-none">
-                  <span className="font-semibold text-sky-300 block">🛡️ Under-the-Radar Stealth Mode</span>
-                  Auto-rotates human headers, adds randomized sleep delays, and enables residential IP bypass for walled gardens (LinkedIn, Facebook Groups, niche forums).
-                </label>
               </div>
 
               <button
@@ -1639,12 +1791,23 @@ export default function App() {
 
             {showGuide && (
               <div className="space-y-4 pt-2 text-xs divide-y divide-slate-900">
-                <div className="space-y-1">
+                <div className="space-y-1.5">
+                  <span className="font-bold text-cyan-300 block font-mono text-[11px]">📞 Free Places for Voice Receptionist Prospects</span>
+                  <ul className="list-disc list-inside space-y-1 text-slate-300 text-[11px]">
+                    <li><strong className="text-slate-100">Free OpenStreetMap Finder (Bots tab):</strong> Pull local plumbers, HVAC, dentists, vets, auto shops, salons & law offices with phone numbers and hours—zero API key.</li>
+                    <li><strong className="text-slate-100">Receptionist Hiring Signals (Indeed / ZipRecruiter):</strong> Small businesses paying to hire a part-time or front-desk receptionist already have phone volume and budget.</li>
+                    <li><strong className="text-slate-100">Trade & Clinic Forums:</strong> HVAC-Talk, ContractorTalk, LawnSite, Dentaltown, BiggerPockets, FreePBX & Square Seller communities (wired into the Bots tab).</li>
+                    <li><strong className="text-slate-100">State Contractor Boards, Chamber of Commerce & BBB:</strong> Free public directories of licensed contractors and clinics with direct phone numbers.</li>
+                    <li><strong className="text-slate-100">9-to-5 & Voicemail Review Audits:</strong> Check Google Maps / Yelp manually for businesses closed evenings/weekends or reviews mentioning “nobody answers” or “voicemail.”</li>
+                  </ul>
+                </div>
+
+                <div className="space-y-1 pt-3">
                   <span className="font-bold text-indigo-400 block font-mono text-[11px]">🏗️ Trades & Construction</span>
                   <ul className="list-disc list-inside space-y-1 text-slate-300 text-[11px]">
                     <li><strong className="text-slate-100">ContractorTalk:</strong> (contractortalk.com) General contracting bottlenecks.</li>
                     <li><strong className="text-slate-100">ElectricianTalk / HVAC-Talk:</strong> Blueprints & estimating struggles.</li>
-                    <li><strong className="text-slate-100">Reddit r/construction:</strong> Subcontractor bidding & field updates.</li>
+                    <li>Industry forums: read public discussions manually and follow each community’s posting rules.</li>
                   </ul>
                 </div>
 
@@ -1653,7 +1816,7 @@ export default function App() {
                   <ul className="list-disc list-inside space-y-1 text-slate-300 text-[11px]">
                     <li><strong className="text-slate-100">QuickBooks Community:</strong> Accounts and ledger reconciliations.</li>
                     <li><strong className="text-slate-100">ProConnect / CPA Forums:</strong> Tax filing bottlenecks & client folder mess.</li>
-                    <li><strong className="text-slate-100">Reddit r/tax / r/Bookkeeping:</strong> Manual CPA/CPA assistant pains.</li>
+                    <li>Trade associations and public professional forums: look for recurring workflow questions.</li>
                   </ul>
                 </div>
 
@@ -1662,7 +1825,7 @@ export default function App() {
                   <ul className="list-disc list-inside space-y-1 text-slate-300 text-[11px]">
                     <li><strong className="text-slate-100">BiggerPockets Forums:</strong> Zoning agenda tracking, permit limits.</li>
                     <li><strong className="text-slate-100">ActiveRain:</strong> Real estate listings and broker client pipeline.</li>
-                    <li><strong className="text-slate-100">Reddit r/realtors / r/PropertyManagement:</strong> Tenant communication struggles.</li>
+                    <li>Public real-estate forums: look for questions about tenant communication and broker workflows.</li>
                   </ul>
                 </div>
 
@@ -1670,21 +1833,12 @@ export default function App() {
                   <span className="font-bold text-amber-500 block font-mono text-[11px]">🤝 Local Business & E-commerce</span>
                   <ul className="list-disc list-inside space-y-1 text-slate-300 text-[11px]">
                     <li><strong className="text-slate-100">Shopify Forums:</strong> Inventory syncing, logistics apps.</li>
-                    <li><strong className="text-slate-100">Reddit r/smallbusiness / r/sweatystartup:</strong> Dispatching & local operations.</li>
+                    <li>Public small-business communities: review their rules before participating or sharing a link.</li>
                   </ul>
                 </div>
 
-                <div className="space-y-1 pt-3">
-                  <span className="font-bold text-[#a5eee2] block font-mono text-[11px]">🛡️ Walled Gardens & Social Channels</span>
-                  <ul className="list-disc list-inside space-y-1 text-[#a5eee2]/90 text-[11px]">
-                    <li><strong className="text-white">Twitter/X Advanced Search:</strong> Search for <code className="bg-slate-900 px-1 py-0.5 rounded text-indigo-300 text-[10px]">is there an app for OR "looking for software" OR "how to automate"</code> + your industry keywords. Paste any tweet URL in our Custom Scraper!</li>
-                    <li><strong className="text-white">LinkedIn & Facebook Groups:</strong> Browse operator groups or search posts for <code className="bg-slate-900 px-1 py-0.5 rounded text-indigo-300 text-[10px]">spreadsheet OR tedious OR workaround</code>. Copy-paste the raw complaints into our <strong className="text-white">Pasted Signal Analyzer</strong> or scrape the URL in <strong className="text-white">Stealth Mode</strong>.</li>
-                    <li><strong className="text-white">Pinterest Hubs:</strong> Explore highly saved operational template boards (e.g. "estimating templates"). Comments are filled with owners frustrated with Excel. Copy those comments into our Pasted Analyzer!</li>
-                  </ul>
-                </div>
-
-                <div className="pt-3 text-[11px] text-slate-400 leading-normal italic">
-                  💡 <strong>Tip:</strong> Copy any forum/thread URL from above and paste it into our <strong>Custom URL Web Scraper</strong> to automatically pull and diagnose it. No expensive Apify key needed!
+                <div className="pt-3 text-[11px] text-slate-400 leading-normal">
+                  Use manual research for LinkedIn, Facebook groups, Reddit, and other social sites. Do not scrape private or login-gated content, collect personal details, or send unsolicited pitches. The URL analyzer only accepts publicly accessible non-social pages and is subject to the source site’s terms.
                 </div>
               </div>
             )}
@@ -1802,7 +1956,7 @@ export default function App() {
                       <span>🤖 RADAR BOT FLEET DASHBOARD</span>
                     </h2>
                     <p className="text-xs text-slate-400 max-w-xl leading-relaxed">
-                      Optimize scouting resources across forums, subreddits, and Discord guilds. Your bots are split into high-priority <strong className="text-indigo-400">Targeted Scouring</strong> for specific hot channels, and cost-effective <strong className="text-emerald-400">Broad Scouts</strong> for finding random complaints.
+                      Review configured feeds, forums, and permitted sources. The crawler uses bounded scans; review every source and its terms before enabling it.
                     </p>
                   </div>
                   <div className="flex flex-col sm:flex-row gap-3 w-full md:w-auto shrink-0">
@@ -1819,27 +1973,61 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Live Google Places prospect discovery (never persisted) */}
+                {/* Live Local Business Directory Search: Free OpenStreetMap + optional Google Places */}
                 <div className="p-5 rounded-2xl border border-emerald-500/25 bg-emerald-950/10 space-y-4">
                   <div className="flex items-start justify-between gap-4 flex-wrap">
                     <div>
                       <h3 className="font-bold text-white text-sm font-mono flex items-center gap-2">
-                        <Building2 size={16} className="text-emerald-400" /> Local Business Signal Scan
+                        <Building2 size={16} className="text-emerald-400" /> Local Business Prospect Search (Free OSM + Google Maps)
                       </h3>
                       <p className="mt-1 text-[11px] text-slate-400 max-w-2xl">
-                        Live Google Places results with direct profile links and raw review evidence from the last 14 days. Google content is not saved to the opportunity database.
+                        {localProspectProvider === "free-osm"
+                          ? "100% free OpenStreetMap (Nominatim) lookup — no paid API key needed. Pulls local businesses, phone numbers, websites, and opening hours to spot 9-to-5 or after-hours voice receptionist prospects."
+                          : "Live Google Places listings (requires GOOGLE_MAPS_API_KEY). Results stay in this page session: they are not scored, enriched, or saved to your CRM."}
                       </p>
                     </div>
-                    <span className="text-[9px] font-mono text-slate-500 border border-slate-800 rounded px-2 py-1">Powered by Google Maps</span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLocalProspectProvider("free-osm");
+                          setLocalProspectError("");
+                        }}
+                        className={`px-2.5 py-1 rounded text-[10px] font-mono border transition ${
+                          localProspectProvider === "free-osm"
+                            ? "bg-emerald-600/30 border-emerald-400 text-emerald-200 font-bold"
+                            : "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        🆓 Free OpenStreetMap
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLocalProspectProvider("google-places");
+                          if (!GOOGLE_PLACES_CATEGORIES.includes(localProspectCategory as any)) {
+                            setLocalProspectCategory("HVAC contractor");
+                          }
+                          setLocalProspectError("");
+                        }}
+                        className={`px-2.5 py-1 rounded text-[10px] font-mono border transition ${
+                          localProspectProvider === "google-places"
+                            ? "bg-sky-600/30 border-sky-400 text-sky-200 font-bold"
+                            : "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        Google Maps
+                      </button>
+                    </div>
                   </div>
 
-                  <form onSubmit={handleLocalProspectScan} className="space-y-3">
-                    <div className="grid grid-cols-1 md:grid-cols-[1fr_1fr_auto] gap-2">
+                  <form onSubmit={handleLocalProspectScan} className="grid grid-cols-1 md:grid-cols-[1fr_1fr_auto] gap-2">
                     <input
                       value={localProspectLocation}
                       onChange={(e) => setLocalProspectLocation(e.target.value)}
-                      placeholder="City and state, e.g. Wilmington, DE"
+                      placeholder="City and state, e.g. Charlotte, NC"
                       aria-label="Local prospect city and state"
+                      maxLength={120}
                       className="px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
                     />
                     <select
@@ -1848,7 +2036,7 @@ export default function App() {
                       aria-label="Local business category"
                       className="px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
                     >
-                      {["HVAC contractor", "plumber", "roofer", "landscaper", "electrician", "real estate agency", "property management company", "marketing agency", "recruiting agency"].map(category => (
+                      {(localProspectProvider === "free-osm" ? FREE_OSM_PROSPECT_CATEGORIES : GOOGLE_PLACES_CATEGORIES).map(category => (
                         <option key={category} value={category}>{category}</option>
                       ))}
                     </select>
@@ -1857,189 +2045,80 @@ export default function App() {
                       disabled={isScanningLocalProspects || !localProspectLocation.trim()}
                       className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-emerald-950 disabled:text-slate-600 text-white text-xs font-bold flex items-center justify-center gap-1.5"
                     >
-                      <Search size={13} /> {isScanningLocalProspects ? "Scanning..." : "Scan Area"}
+                      <Search size={13} /> {isScanningLocalProspects ? "Searching..." : localProspectProvider === "free-osm" ? "Search Free OSM" : "Search Google Maps"}
                     </button>
-                    </div>
-                    <fieldset>
-                      <legend className="text-[10px] font-mono uppercase tracking-wider text-slate-400 mb-2">Business-need signals <span className="normal-case text-slate-600">(matches any selected)</span></legend>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                        {LOCAL_PROFILE_FILTER_OPTIONS.map(option => (
-                          <label key={option.value} className={`flex items-start gap-2 rounded-lg border p-2 cursor-pointer transition ${localProspectFilters.includes(option.value) ? "border-emerald-500/50 bg-emerald-950/30" : "border-slate-800 bg-slate-950/50 hover:border-slate-700"}`}>
-                            <input
-                              type="checkbox"
-                              checked={localProspectFilters.includes(option.value)}
-                              onChange={() => setLocalProspectFilters(current => current.includes(option.value) ? current.filter(value => value !== option.value) : [...current, option.value])}
-                              className="mt-0.5 accent-emerald-500"
-                            />
-                            <span><span className="block text-[11px] text-slate-200">{option.label}</span><span className="block text-[9px] text-slate-500 leading-tight mt-0.5">{option.detail}</span></span>
-                          </label>
-                        ))}
-                      </div>
-                      <p className="mt-2 text-[9px] text-slate-500">Possible unclaimed status is an inference, not confirmation from Google. Incorrect-information flags require matching text in a recent review.</p>
-                    </fieldset>
                   </form>
 
-                  {localProspectError && <div className="text-xs text-rose-300 bg-rose-950/20 border border-rose-500/20 rounded p-3">{localProspectError}</div>}
-                  {deepScanError && <div className="text-xs text-rose-300 bg-rose-950/20 border border-rose-500/20 rounded p-3">{deepScanError}</div>}
-                  {deepScanMode && deepScanMessage && !deepScanError && <div className="text-xs text-emerald-200 bg-emerald-950/20 border border-emerald-500/20 rounded p-3">{deepScanMessage}</div>}
-
-                  {/* Mode toggle */}
-                  <div className="flex gap-2 items-center">
-                    <button
-                      onClick={() => setDeepScanMode(false)}
-                      className={`text-xs px-3 py-1.5 rounded-lg border transition font-semibold ${
-                        !deepScanMode ? "bg-indigo-600 border-indigo-500 text-white" : "bg-slate-900 border-slate-700 text-slate-400 hover:border-slate-600"
-                      }`}
-                    >
-                      Quick Scan
-                    </button>
-                    <button
-                      onClick={() => setDeepScanMode(true)}
-                      className={`text-xs px-3 py-1.5 rounded-lg border transition font-semibold ${
-                        deepScanMode ? "bg-emerald-600 border-emerald-500 text-white" : "bg-slate-900 border-slate-700 text-slate-400 hover:border-slate-600"
-                      }`}
-                    >
-                      🌐 No-Website Leads
-                    </button>
-                    {deepScanMode && (
-                      <button
-                        onClick={() => handleDeepProspectScan(localProspectLocation, localProspectCategory)}
-                        disabled={isDeepScanning || !localProspectLocation}
-                        className="ml-auto text-xs px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold transition"
-                      >
-                        {isDeepScanning ? "Searching..." : "Find No-Website Businesses"}
-                      </button>
-                    )}
-                  </div>
-                  {deepScanMode && (
-                    <p className="text-[10px] text-slate-400">High-priority criteria: no website returned by Google Places, operational status, a listed phone number, and at least 5 reviews. Claim status and other profile gaps remain supporting signals only.</p>
-                  )}
-
-                  {/* Deep Research Results */}
-                  {deepScanMode && deepProspectResults.length > 0 && (
-                    <div>
-                      <div className="text-xs text-emerald-400 font-bold mb-3">
-                        🌐 {deepProspectResults.length} qualified businesses with no website listed
+                  {localProspectLocation.trim().length >= 2 && (
+                    <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800/80 space-y-2">
+                      <div className="text-[10px] font-mono uppercase text-cyan-300 font-bold">
+                        🆓 Free Prospect Research Shortcuts for “{localProspectCategory}” in {localProspectLocation.trim()}
                       </div>
-                      {deepProspectResults.map((p: any) => (
-                        <DeepProspectCard
-                          key={p.placeId}
-                          prospect={p}
-                          onSaveToCRM={(prospect) => {
-                            // Save as opportunity to CRM
-                            const opp = {
-                              id: `prospect-${prospect.placeId || Date.now()}`,
-                              title: `${prospect.name || prospect.businessName} — ${prospect.suggestedService || prospect.ourSolution?.slice(0, 40) || "Local Prospect"}`,
-                              author: prospect.ownerName || "Unknown decision maker",
-                              sourcePlatform: "Google Maps No-Website Scan",
-                              sourceUrl: prospect.mapsUrl,
-                              text: prospect.painSummary,
-                              problemSummary: prospect.problemStatement,
-                              industry: prospect.category,
-                              status: "Saved",
-                              opportunityScore: prospect.urgencyScore || 60,
-                              notes: `Phone: ${prospect.phone || "N/A"} | Setup: $${prospect.setupFee || 0} | Monthly: $${prospect.monthlyRetainer || 0}/mo`
-                            };
-                            setOpportunities(prev => [opp as any, ...prev]);
-                          }}
-                        />
-                      ))}
+                      <div className="flex flex-wrap gap-2">
+                        {(freeResearchLinks.length > 0 ? freeResearchLinks : [
+                          {
+                            label: "Hiring Receptionist (Indeed)",
+                            description: "Businesses hiring a receptionist already have call volume and budget.",
+                            url: `https://www.indeed.com/jobs?q=${encodeURIComponent(`receptionist ${localProspectCategory}`)}&l=${encodeURIComponent(localProspectLocation.trim())}`
+                          },
+                          {
+                            label: "Voicemail / Missed-Call Mentions",
+                            description: "Search public mentions of unanswered phones or voicemail.",
+                            url: `https://www.google.com/search?q=${encodeURIComponent(`"${localProspectCategory}" "${localProspectLocation.trim()}" ("never answers" OR "voicemail" OR "call back" OR "front desk")`)}`
+                          },
+                          {
+                            label: "Chamber of Commerce Directory",
+                            description: "Free local directory listings.",
+                            url: `https://www.google.com/search?q=${encodeURIComponent(`site:chamberofcommerce.com "${localProspectCategory}" "${localProspectLocation.trim()}"`)}`
+                          },
+                          {
+                            label: "BBB Local Business Directory",
+                            description: "Free Better Business Bureau directory.",
+                            url: `https://www.bbb.org/search?find_text=${encodeURIComponent(localProspectCategory)}&find_loc=${encodeURIComponent(localProspectLocation.trim())}`
+                          }
+                        ]).map(link => (
+                          <a
+                            key={link.label}
+                            href={link.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={link.description}
+                            className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[10px] text-slate-200 flex items-center gap-1 transition"
+                          >
+                            <span>{link.label}</span>
+                            <ExternalLink size={10} className="text-cyan-400" />
+                          </a>
+                        ))}
+                      </div>
                     </div>
                   )}
 
-                  {isDeepScanning && (
-                    <div className="text-center py-8 text-slate-400 text-sm">
-                      <div className="animate-spin text-2xl mb-3">🌐</div>
-                      <div className="font-semibold text-emerald-400">Finding established businesses without a listed website...</div>
-                      <div className="text-xs text-slate-500 mt-1">Requires a phone number and at least 5 authentic Google reviews</div>
-                    </div>
-                  )}
-
-                  {/* Quick Scan Results */}
-                  {!deepScanMode && localProspectResults.length > 0 && (
+                  {localProspectError && <div role="alert" className="text-xs text-rose-300 bg-rose-950/20 border border-rose-500/20 rounded p-3">{localProspectError}</div>}
+                  {localProspectResults.length > 0 && (
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
                       {localProspectResults.map(result => (
-                        <div key={result.placeId} className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 space-y-3">
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="min-w-0">
-                              <div className="font-bold text-sm text-white truncate">{result.name}</div>
-                              <div className="text-[10px] text-slate-500">{result.category} · {result.address}</div>
-                            </div>
-                            <span className="shrink-0 text-xs font-mono font-bold text-emerald-300 bg-emerald-950/50 border border-emerald-500/30 rounded px-2 py-1">{result.opportunityScore}</span>
-                          </div>
-                          <div className="flex gap-2 text-[10px] text-slate-400 flex-wrap">
-                            <span>{result.rating ?? "—"}★ ({result.reviewCount})</span>
-                            <span>{result.photoCount} photos</span>
-                            <span>{result.websiteUrl ? "Website listed" : "No website"}</span>
-                            <span>{result.hasHours ? "Hours listed" : "No hours"}</span>
-                            <span>{result.hasDescription ? "Description listed" : "No description"}</span>
-                          </div>
-                          <div className="flex flex-wrap gap-1.5">
-                            {result.reasons.map(reason => <span key={reason} className="text-[9px] text-amber-200 bg-amber-950/30 border border-amber-500/20 rounded px-1.5 py-0.5">{reason}</span>)}
-                            {localClaimChecks[result.placeId]?.status === "verified_unclaimed" && (
-                              <span className="text-[9px] font-bold text-rose-200 bg-rose-950/40 border border-rose-500/30 rounded px-1.5 py-0.5">Claim prompt manually verified</span>
+                        <div key={result.placeId} className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2">
+                          <div className="font-bold text-sm text-white">{result.name}</div>
+                          {result.address && <div className="text-[10px] text-slate-400">{result.address}</div>}
+                          {result.phone && <div className="text-[11px] font-mono text-emerald-300">📞 {result.phone}</div>}
+                          {result.openingHours && <div className="text-[10px] font-mono text-amber-300/90">🕒 {result.openingHours}</div>}
+                          <div className="flex gap-3 flex-wrap pt-1">
+                            {result.mapsUrl && (
+                              <a href={result.mapsUrl} target="_blank" rel="noopener noreferrer" className="text-[10px] font-bold text-emerald-300 hover:text-white flex items-center gap-1">Open Google Maps profile <ExternalLink size={10} /></a>
                             )}
-                            {localClaimChecks[result.placeId]?.status === "claim_prompt_not_seen" && (
-                              <span className="text-[9px] text-slate-300 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5">Claim prompt not seen</span>
+                            {result.osmUrl && (
+                              <a href={result.osmUrl} target="_blank" rel="noopener noreferrer" className="text-[10px] font-bold text-emerald-300 hover:text-white flex items-center gap-1">OpenStreetMap <ExternalLink size={10} /></a>
                             )}
-                          </div>
-                          {result.recentEvidence.map((evidence, index) => (
-                            <div key={`${evidence.publishedAt}-${index}`} className="p-2.5 rounded bg-slate-900/60 border border-slate-800 text-[10px] text-slate-300">
-                              <div className="text-slate-500 mb-1">Raw Google review · {new Date(evidence.publishedAt).toLocaleDateString()} · {evidence.authorName}</div>
-                              <div>“{evidence.text}”</div>
-                            </div>
-                          ))}
-                          <div className="flex gap-2 flex-wrap">
-                            <a href={result.mapsUrl} target="_blank" rel="noopener noreferrer" className="text-[10px] font-bold text-emerald-300 hover:text-white flex items-center gap-1">Inspect on Google Maps <ExternalLink size={10} /></a>
-                            {result.websiteUrl && <a href={result.websiteUrl} target="_blank" rel="noopener noreferrer" className="text-[10px] text-cyan-300 hover:text-white flex items-center gap-1">Website <ExternalLink size={10} /></a>}
-                          </div>
-                          <div className="rounded-lg border border-slate-800 bg-slate-900/45 p-2.5 space-y-2">
-                            <div className="flex items-start justify-between gap-2">
-                              <div>
-                                <div className="text-[10px] font-bold text-slate-200">Google claim-status check</div>
-                                <div className="text-[9px] text-slate-500">Open the live profile and record whether “Claim this business” is visible. This is one supporting identifier and does not qualify the business by itself.</div>
-                              </div>
-                              {!localClaimChecks[result.placeId] && <span className="shrink-0 text-[9px] text-slate-500">Unknown</span>}
-                            </div>
-                            <div className="flex flex-wrap gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => setLocalClaimChecks(current => ({ ...current, [result.placeId]: { status: "verified_unclaimed", checkedAt: new Date().toISOString() } }))}
-                                className={`rounded border px-2 py-1 text-[9px] font-semibold transition ${localClaimChecks[result.placeId]?.status === "verified_unclaimed" ? "border-rose-400/60 bg-rose-950/50 text-rose-200" : "border-slate-700 text-slate-300 hover:border-rose-500/50"}`}
-                              >
-                                “Claim this business” visible
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setLocalClaimChecks(current => ({ ...current, [result.placeId]: { status: "claim_prompt_not_seen", checkedAt: new Date().toISOString() } }))}
-                                className={`rounded border px-2 py-1 text-[9px] transition ${localClaimChecks[result.placeId]?.status === "claim_prompt_not_seen" ? "border-slate-500 bg-slate-800 text-white" : "border-slate-700 text-slate-400 hover:border-slate-600"}`}
-                              >
-                                Claim prompt not visible
-                              </button>
-                              {localClaimChecks[result.placeId] && (
-                                <button
-                                  type="button"
-                                  onClick={() => setLocalClaimChecks(current => {
-                                    const next = { ...current };
-                                    delete next[result.placeId];
-                                    return next;
-                                  })}
-                                  className="rounded border border-transparent px-2 py-1 text-[9px] text-slate-500 hover:text-slate-300"
-                                >
-                                  Reset
-                                </button>
-                              )}
-                            </div>
-                            {localClaimChecks[result.placeId] && (
-                              <div className="text-[8px] text-slate-600">Manually checked {new Date(localClaimChecks[result.placeId].checkedAt).toLocaleString()} · kept only for this app session</div>
+                            {result.mapsSearchUrl && (
+                              <a href={result.mapsSearchUrl} target="_blank" rel="noopener noreferrer" className="text-[10px] text-amber-300 hover:text-white flex items-center gap-1">Verify on Google Maps <ExternalLink size={10} /></a>
                             )}
+                            {result.websiteUrl && <a href={result.websiteUrl} target="_blank" rel="noopener noreferrer" className="text-[10px] text-cyan-300 hover:text-white flex items-center gap-1">Open listed website <ExternalLink size={10} /></a>}
                           </div>
                         </div>
                       ))}
                     </div>
                   )}
                 </div>
-
                 {/* Live Log Terminal Sweep Console */}
                 {(runLogs.length > 0 || isSweepingBot) && (
                   <div className="rounded-xl border border-slate-900 bg-slate-950 p-4 space-y-2 font-mono text-xs shadow-inner">
@@ -2298,7 +2377,7 @@ export default function App() {
                             <label className="relative inline-flex items-center cursor-pointer">
                               <input 
                                 type="checkbox" 
-                                checked={botConfig.schedulerEnabled ?? true}
+                                checked={botConfig.schedulerEnabled ?? false}
                                 onChange={(e) => setBotConfig({ ...botConfig, schedulerEnabled: e.target.checked })}
                                 className="sr-only peer"
                               />
@@ -2314,7 +2393,7 @@ export default function App() {
                               type="number" 
                               value={botConfig.schedulerIntervalMinutes ?? 60}
                               onChange={(e) => setBotConfig({ ...botConfig, schedulerIntervalMinutes: Math.max(5, parseInt(e.target.value) || 60) })}
-                              disabled={!(botConfig.schedulerEnabled ?? true)}
+                              disabled={!(botConfig.schedulerEnabled ?? false)}
                               className="w-20 px-2 py-1 bg-slate-950 border border-slate-800 rounded text-center text-slate-200 focus:outline-none text-xs disabled:opacity-50"
                             />
                           </div>
@@ -2833,10 +2912,10 @@ export default function App() {
                 <div className="p-6 rounded-2xl border border-indigo-500/20 bg-indigo-950/10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
                   <div className="space-y-1">
                     <h2 className="text-md font-bold text-white flex items-center gap-2 font-mono">
-                      <span>🎯 AI SELF-LEARNING & OPTIMIZATION LOOP</span>
+                      <span>🎯 OPPORTUNITY FEEDBACK REVIEW</span>
                     </h2>
                     <p className="text-xs text-slate-400 max-w-xl leading-relaxed">
-                      Leverage sales analytics and customer response data. Feed CRM outcomes back into the AI engine to automatically optimize Bot crawler targets, find hot sectors, and auto-tune response templates.
+                      Review aggregate CRM labels for possible patterns. AI suggestions never change crawler settings or message templates automatically; verify every suggestion before applying it.
                     </p>
                   </div>
                   <button
@@ -2846,20 +2925,20 @@ export default function App() {
                     type="button"
                   >
                     <Sparkles size={13} />
-                    <span>{isOptimizing ? "Optimizing Engine..." : "Optimize Scrapers & AI"}</span>
+                    <span>{isOptimizing ? "Analyzing feedback..." : "Analyze Opportunity Feedback"}</span>
                   </button>
                 </div>
 
                 {/* 2. Conversion and Playbook Testing Dashboard */}
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                   
-                  {/* Left Box: Playbook Testing (Real-world sales simulations) */}
+                  {/* Left Box: illustrative sales role-play */}
                   <div className="p-5 bg-slate-900 border border-slate-800 rounded-2xl space-y-4">
                     <div className="flex items-center justify-between">
                       <div className="space-y-0.5">
-                        <span className="text-xs font-bold text-slate-300 font-mono uppercase block">Sales Framework Playbook Test Suite</span>
+                        <span className="text-xs font-bold text-slate-300 font-mono uppercase block">Sales Framework Role-Play</span>
                         <p className="text-[10px] text-slate-500 leading-normal">
-                          Run simulations against your active leads to score conversion rates and identify pushbacks.
+                          Generate hypothetical prospect reactions from the available evidence. These are practice scenarios, not response-rate predictions.
                         </p>
                       </div>
                       <button
@@ -2872,19 +2951,22 @@ export default function App() {
                       </button>
                     </div>
 
+                    {simulationError && <p role="alert" className="text-xs text-rose-300 bg-rose-950/30 border border-rose-500/30 rounded-lg px-3 py-2">{simulationError}</p>}
+
                     {!simulationResult ? (
                       <div className="p-12 text-center text-slate-500 text-xs italic border border-dashed border-slate-800 rounded-xl space-y-2">
                         <p>No framework testing simulations executed for this cycle.</p>
-                        <p className="text-[10px] text-slate-600">Click "Run Test Suite" to model B2B decision-maker feedback and predict outcome metrics!</p>
+                        <p className="text-[10px] text-slate-600">Click "Run Test Suite" for AI-generated role-play examples. They are not real prospect feedback or benchmark data.</p>
                       </div>
                     ) : (
                       <div className="space-y-4 animate-fade-in">
+                        <p className="text-[10px] text-amber-300 bg-amber-950/20 border border-amber-500/20 rounded-lg px-3 py-2">Illustrative AI role-play only. Scenario scores are subjective and do not predict actual replies, conversions, or revenue.</p>
                         <div className="grid grid-cols-2 gap-3">
                           {simulationResult.frameworkPerformance?.map((fw: any, idx: number) => (
                             <div key={idx} className="p-3 bg-slate-950 border border-slate-800/80 rounded-xl space-y-2 text-xs">
                               <div className="flex items-center justify-between border-b border-slate-900 pb-1.5">
                                 <span className="font-bold text-slate-200 truncate pr-2 font-mono">{fw.frameworkName}</span>
-                                <span className="text-[10px] font-mono bg-indigo-500/10 text-indigo-400 px-1.5 py-0.5 rounded font-bold shrink-0">{fw.estimatedReplyRate}% Reply</span>
+                                <span className="text-[10px] font-mono bg-indigo-500/10 text-indigo-400 px-1.5 py-0.5 rounded font-bold shrink-0">Scenario fit {fw.scenarioFitScore ?? "—"}/10</span>
                               </div>
                               <p className="text-[10px] text-slate-400 line-clamp-2 leading-relaxed">{fw.description || fw.whyItSucceedsOrFails}</p>
                               <div className="text-[9px] text-rose-400 bg-rose-950/20 border border-rose-500/10 p-1.5 rounded leading-normal">
@@ -2904,9 +2986,9 @@ export default function App() {
                     )}
                   </div>
 
-                  {/* Right Box: Real CRM Outcomes Performance Log & Tuning logs */}
+                  {/* Right Box: owner-recorded CRM workflow labels */}
                   <div className="p-5 bg-slate-900 border border-slate-800 rounded-2xl space-y-4">
-                    <span className="text-xs font-bold text-slate-300 font-mono uppercase block">CRM Real Performance Metrics</span>
+                    <span className="text-xs font-bold text-slate-300 font-mono uppercase block">CRM Workflow Counts</span>
                     
                     {/* Metrics Cards Grid */}
                     <div className="grid grid-cols-4 gap-2 text-center">
@@ -2929,30 +3011,29 @@ export default function App() {
                     </div>
 
                     <div className="border-t border-slate-800/80 pt-3 space-y-3">
-                      <span className="text-[11px] font-mono font-bold text-slate-400 uppercase block">Self-Tuning & Learning Output</span>
+                      <span className="text-[11px] font-mono font-bold text-slate-400 uppercase block">Feedback Review Output</span>
+
+                      {optimizationError && <p role="alert" className="text-xs text-rose-300 bg-rose-950/30 border border-rose-500/30 rounded-lg px-3 py-2">{optimizationError}</p>}
                       
                       {!optimizationResult ? (
                         <div className="p-8 text-center text-slate-500 text-xs italic border border-dashed border-slate-800 rounded-xl space-y-1">
                           <p>No active optimization log compiled yet.</p>
-                          <p className="text-[10px] text-slate-600">Click "Optimize Scrapers & AI" above to run the learning loop.</p>
+                          <p className="text-[10px] text-slate-600">Click "Analyze Opportunity Feedback" for aggregate suggestions to review.</p>
                         </div>
                       ) : (
                         <div className="space-y-3 animate-fade-in text-xs leading-relaxed">
                           <div className="p-3.5 bg-slate-950 border border-slate-800/80 rounded-xl text-slate-300 font-mono text-[10px] leading-relaxed max-h-48 overflow-y-auto pr-1">
-                            <span className="text-emerald-400 font-bold block mb-1">⚡ AI Learning Diagnostic:</span>
+                            <span className="text-emerald-400 font-bold block mb-1">⚡ AI Summary:</span>
                             {optimizationResult.optimizationLog}
                           </div>
 
-                          {optimizationResult.appliedToBotConfig && (
-                            <div className="p-2.5 bg-emerald-500/10 text-emerald-400 border border-emerald-500/25 rounded-xl flex items-center gap-2 text-[10px] font-mono">
-                              <Check size={12} className="text-emerald-400" />
-                              <span>Learning closed: Auto-saved and hot-loaded new bot scraper targets!</span>
-                            </div>
-                          )}
+                          <div className="p-2.5 bg-amber-500/10 text-amber-200 border border-amber-500/20 rounded-xl text-[10px] font-mono">
+                            Owner review required. No crawler settings or templates were changed.
+                          </div>
 
                           {optimizationResult.refinedDraftingGuidance && (
                             <div className="p-3 bg-slate-950 border border-indigo-500/10 rounded-xl text-slate-300">
-                              <span className="font-bold text-indigo-400 block text-[11px] font-mono mb-1">✍️ Auto-Tuned Template Guidance:</span>
+                              <span className="font-bold text-indigo-400 block text-[11px] font-mono mb-1">✍️ Drafting Guidance to Review:</span>
                               <div className="text-[10px] whitespace-pre-line leading-relaxed text-slate-400 font-mono">
                                 {optimizationResult.refinedDraftingGuidance}
                               </div>
@@ -2996,6 +3077,7 @@ export default function App() {
           gmailToken={gmailToken}
           onGmailLogin={handleGmailLogin}
           onGmailLogout={handleGmailLogout}
+          onStartCallAssist={handleSendToLiveAssist}
         />
       )}
 
@@ -3010,6 +3092,11 @@ export default function App() {
         onNavigateView={setActiveView}
         onSelectOpportunity={setSelectedOpp}
         onTriggerLocalProspectScan={handlePacLocalProspectScan}
+        onTriggerFreeLocalProspectScan={handlePacFreeLocalProspectScan}
+        onTriggerDiscoverySweep={handlePacDiscoverySweep}
+        onBotConfigUpdated={fetchData}
+        onTriggerLeadSweep={handlePacLeadSweep}
+        onStartCallAssist={handleSendToLiveAssist}
       />
 
       {/* Ollama Local Qwen2.5 Tunnel Configuration Modal */}

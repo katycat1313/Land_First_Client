@@ -1,98 +1,54 @@
-# Opportunity Engine (P.A.C.)
+# Land First Client — Opportunity Radar
 
-A real-time opportunity discovery engine and AI partner designed to find genuine business problems, analyze operational bottlenecks, and connect with micro-business owners who need practical software, automation, and digital solutions.
+Land First Client is a founder-operated lead discovery and sales-assist application. Its public site is branded Missed Revenue; the private dashboard is Opportunity Radar/P.A.C. The app helps review public business-problem signals, organize inquiries, prepare human-reviewed outreach and content, and manage follow-up.
 
-Deployments can be retriggered by pushing a new commit.
+## What the app currently does
 
----
+- Searches configured public RSS, Discourse (`n8n`, `FreePBX`, `Asterisk`, `Square`, `SuiteCRM`, `ERPNext`, `Make`, `Webflow`, `Bubble`, `UiPath`), Stack Exchange (`workplace` / `freelancing`), Mastodon public hashtags, and Google News-indexed sources (including Voice Receptionist missed-call, answering-service, and front-desk feeds). It does not search private Facebook or LinkedIn content and does not use a Reddit commercial data feed.
+- Includes a 100% free OpenStreetMap (Nominatim) local business lookup (`HVAC`, `plumbing`, `dental`, `vet`, `auto repair`, `towing`, `locksmith`, `salon`, `law office`, etc.) with phone numbers, websites, opening hours, and free research shortcuts (receptionist job listings, Chamber of Commerce, BBB). Can also query Google Places when a server-side key is configured. Those results are transient and should be verified before acting.
+- Stores opportunity and conversation data through configured Supabase services; local development may use file-backed fallback data.
+- Uses AI to summarize source material and prepare drafts. Lead scores are triage heuristics, not verified buyer intent, business facts, or conversion predictions.
+- Supports PAC text and optional Deepgram Voice Agent conversations. P.A.C. can inspect and direct the bot fleet (`rss`, `discourse`, `stackexchange`, `mastodon`, `hn`), run autonomous multi-platform discovery or free OpenStreetMap local searches, and optionally drive desktop mouse/keyboard actions via the opt-in `g14-slingshot.cjs` OpenClaw bridge (`ENABLE_DESKTOP_CONTROL=true` + `SLINGSHOT_DESKTOP_TOKEN`, armed only with explicit owner approval). A short-lived Deepgram token is minted server-side; do not put an administrator key in a `VITE_` variable or browser code. Wade uses the `flux-wade-en` voice model.
+- Provides campaign and email drafts, a calendar, and manual publishing links. Social content is not automatically posted or scheduled by this app.
+- Supports commercial email through the dashboard only after business identity, monitored reply address, postal address, and durable suppression storage are configured. Email requires an explicit owner send action.
 
-## What This App Does
+## Security and launch requirements
 
-Instead of browsing endless job boards or sending cold spam, the Opportunity Engine monitors public discussions across Reddit, Quora, trade forums, and community channels to surface businesses experiencing actual operational pain.
+- Set a long, unique `APP_PASSWORD` in the production secret store. Production dashboard/API access is disabled when it is missing.
+- Keep provider credentials server-side. Use hosting secrets for Gemini, Deepgram, Google Places, Supabase, Mailgun, and other configured services.
+- Configure `BUSINESS_DISPLAY_NAME`, `EMAIL_REPLY_TO`, `BUSINESS_POSTAL_ADDRESS`, and the verified Mailgun sender before enabling commercial email.
+- Apply `supabase/migrations/20261204120000_create_email_suppressions.sql` before using email preflight or opt-out handling. If the suppression list cannot be checked, commercial email is blocked.
+- Keep the background scanner disabled until its targets and interval are reviewed. It gathers candidates only; it does not send messages or publish posts.
+- Use original public source links and quotes to verify each suggestion. Review recipients, source facts, message content, and platform rules before outreach.
+- Privacy and Terms pages are available at `/privacy` and `/terms`. Review these disclosures against the exact providers, retention settings, and jurisdictions in use before public launch; this repository does not certify legal compliance.
 
-- **Problem-First Discovery**: Scrapes and analyzes raw community discussions for real pain points—manual data cleanup, missed phone calls, double-entry headaches, or scheduling chaos.
-- **Intent & Qualification Scoring**: Evaluates posts based on commercial urgency, author decision-making authority, and solution fit.
-- **P.A.C. Co-Founder & Voice Partner**: Integrated AI co-founder (powered by Deepgram real-time voice and Gemini AI) that reviews leads with you, drafts value-first replies, and helps manage outreach.
-- **1-Click Thought Leadership**: Proactively drafts helpful, practical posts for LinkedIn, Reddit, and forums that showcase real-world solutions to common business bottlenecks without spamming or pitch slaps.
-- **CRM & Pipeline Tracker**: Keeps track of saved leads, outreach status, custom notes, and payment deposits in one clean view.
+## Environment setup
 
----
+Copy `.env.example` to `.env` for local development and fill only the services you intend to use. Never commit `.env` or paste credentials into source files. In production, set secrets in the hosting provider rather than relying on local files.
 
-## Core Philosophy
+For Cloudflare Workers, add each required secret with `wrangler secret put SECRET_NAME` and deploy. Do not place private values under `vars` in `wrangler.jsonc`.
 
-1. **Problems First, Solutions Second**: We look for real people with actual business headaches, not technical jargon or hype.
-2. **Value First, Sales Later**: We build trust by giving helpful advice, diagnostic insights, or quick templates upfront before discussing paid work or deposits.
-3. **Targeting Decision Makers**: Focused on nimble micro-businesses (home services, real estate, boutique agencies, trade contractors) where the owner is the decision-maker who can act quickly.
-4. **Authentic Data Only**: No fake numbers, mock threads, or simulated upvotes. Everything in the feed comes straight from live web sources.
+Deepgram voice setup uses `DEEPGRAM_API_KEY`, optional `DEEPGRAM_PROJECT_ID`, and optional `DEEPGRAM_AGENT_ID`. The server uses the API key to mint a short-lived session token. The browser sends `Settings` after Deepgram's `Welcome` and begins audio only after `SettingsApplied`. Wade Flux TTS and Flux STT are selected by default. The managed Google think model is billed through Deepgram, separately from the app's direct Gemini API calls.
 
----
+## Local development
 
-## Tech Stack
+Requirements: a current Node.js release and npm (or Bun if preferred).
 
-- **Frontend**: React 18, Vite, Tailwind CSS, Lucide Icons, Motion
-- **Backend**: Node.js & Express server (`server.ts`)
-- **AI & Voice Engine**:
-  - Google Gemini API (`@google/genai`) for intent analysis, scoring, and response generation
-  - Deepgram WebSocket Voice Agent API for real-time co-founder voice interaction
-- **Persistence & Config**: File-backed storage in `data/`, environment variables via `.env`
-
----
-
-## Environment Variables Setup
-
-Create a `.env` file in the root directory (based on `.env.example`):
-
-```env
-# Optional App Password Protection (leave empty for public access)
-APP_PASSWORD=
-
-# Google Gemini API Key
-GEMINI_API_KEY=your_gemini_api_key_here
-# Optional model overrides (defaults shown)
-GEMINI_GENERATE_MODEL=gemini-3.8-flash
-GEMINI_LIVE_MODEL=gemini-3.8-live
-
-# Deepgram Voice Credentials (for P.A.C. voice co-founder)
-DEEPGRAM_API_KEY=your_deepgram_api_key_here
-DEEPGRAM_PROJECT_ID=your_deepgram_project_id_here
-DEEPGRAM_AGENT_ID=your_deepgram_agent_id_here
-```
-
-For Cloudflare Workers, store the Gemini key as a secret rather than a plain
-variable:
-
-```bash
-wrangler secret put GEMINI_API_KEY
-wrangler deploy
-```
-
-Use a Google AI API key, not an OAuth access token and not a value prefixed
-with `Bearer`. `GEMINI_LIVE_API_KEY` remains a legacy compatibility fallback;
-new deployments should use `GEMINI_API_KEY`.
-
----
-
-## Getting Started
-
-### 1. Install Dependencies
 ```bash
 npm install
-```
-
-### 2. Run Development Server
-```bash
 npm run dev
 ```
-The app will start on `http://localhost:3000`.
 
-### 3. Build for Production
+The development server uses the port configured by the app (normally `3001`). For a production build:
+
 ```bash
+npm run lint
 npm run build
 npm start
 ```
 
----
+`npm run test` runs the repository's existing test suite. Run it when explicitly needed for a change or release check.
 
-## License
+## Deployment
 
-MIT License. Built for real business discovery and value-first outreach.
+The repository includes a Vite frontend, an Express/TypeScript server, and Cloudflare Worker deployment configuration. Review the target environment variables and run the Supabase migration before enabling email features. A successful local build does not apply database migrations or deploy code.

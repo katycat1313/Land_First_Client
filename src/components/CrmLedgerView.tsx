@@ -4,7 +4,7 @@ import {
   Table, Calendar, FileSpreadsheet, Download, Copy, Check, 
   ExternalLink, Mail, Clock, Filter, Search, Edit3, Save, 
   AlertCircle, MessageSquare, ArrowUpRight, Sparkles, RefreshCw,
-  Brain, Newspaper, Users, Zap, Bot, ChevronDown, ChevronUp, DollarSign
+  Brain, Newspaper, Users, Zap, ChevronDown, ChevronUp, DollarSign
 } from "lucide-react";
 
 interface CrmLedgerViewProps {
@@ -29,7 +29,6 @@ export default function CrmLedgerView({
   
   // Research loading states
   const [researchingId, setResearchingId] = useState<string | null>(null);
-  const [isBatchResearching, setIsBatchResearching] = useState(false);
   const [expandedResearchId, setExpandedResearchId] = useState<string | null>(null);
   const [copiedIcebreaker, setCopiedIcebreaker] = useState<string | null>(null);
 
@@ -131,26 +130,6 @@ export default function CrmLedgerView({
     }
   };
 
-  // Trigger autonomous batch research worker for downtime
-  const handleBatchResearchWorker = async () => {
-    setIsBatchResearching(true);
-    try {
-      const res = await fetch("/api/crm/batch-autonomous-research", {
-        method: "POST",
-        headers: getAuthHeaders({ "Content-Type": "application/json" })
-      });
-      if (!res.ok) throw new Error("Batch research failed");
-      const data = await res.json();
-      if (data.success) {
-        onRefreshData();
-      }
-    } catch (err) {
-      console.error("Error running batch worker:", err);
-    } finally {
-      setIsBatchResearching(false);
-    }
-  };
-
   const copyIcebreaker = (text: string) => {
     navigator.clipboard.writeText(text);
     setCopiedIcebreaker(text);
@@ -209,16 +188,6 @@ export default function CrmLedgerView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={handleBatchResearchWorker}
-              disabled={isBatchResearching}
-              className="flex items-center gap-2 px-3.5 py-2 bg-purple-600 hover:bg-purple-500 text-white border border-purple-400/30 rounded-lg text-xs font-semibold shadow-lg shadow-purple-600/20 transition-all disabled:opacity-50"
-              title="Runs Gemini background research across unresearched leads to gather news signals, employee pain points, and icebreakers"
-            >
-              <Bot className={`w-4 h-4 text-purple-200 ${isBatchResearching ? "animate-spin" : ""}`} />
-              {isBatchResearching ? "Worker Researching Leads..." : "🤖 Run Downtime Research Worker"}
-            </button>
-
             <button
               onClick={handleCopyForGoogleSheets}
               className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium transition-all ${
@@ -579,11 +548,11 @@ export default function CrmLedgerView({
                                   ? "text-purple-600 bg-purple-50 hover:bg-purple-100"
                                   : "text-slate-500 hover:text-purple-600 hover:bg-slate-100"
                               }`}
-                              title="Run Gemini AI Research & News Analysis"
+                              title="Prepare a source-only review. Unknown company details are left blank."
                             >
                               <Brain className={`w-3.5 h-3.5 ${researchingId === opp.id ? "animate-spin text-purple-600" : ""}`} />
                               <span className="hidden sm:inline">
-                                {researchingId === opp.id ? "Analyzing..." : opp.companyResearch?.researchedAt ? "Researched" : "Research"}
+                                {researchingId === opp.id ? "Reviewing..." : opp.companyResearch?.researchedAt ? "Source reviewed" : "Review source"}
                               </span>
                             </button>
 
@@ -591,7 +560,7 @@ export default function CrmLedgerView({
                               <button
                                 onClick={() => setExpandedResearchId(expandedResearchId === opp.id ? null : opp.id)}
                                 className="p-1.5 text-purple-600 hover:bg-purple-50 rounded transition-all"
-                                title="Toggle Deep Business Intelligence"
+                                title="Toggle saved-source review"
                               >
                                 {expandedResearchId === opp.id ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                               </button>
@@ -629,18 +598,18 @@ export default function CrmLedgerView({
                                 </span>
                                 <div>
                                   <h4 className="text-sm font-bold text-white flex items-center gap-2">
-                                    Deep Business Intelligence & Research Signals
+                                    Saved-Source Review
                                     <span className="text-[10px] font-normal text-slate-400 bg-slate-800 px-2 py-0.5 rounded">
                                       Researched {new Date(opp.companyResearch.researchedAt).toLocaleTimeString()}
                                     </span>
                                   </h4>
-                                  <p className="text-xs text-slate-400">Company Size: {opp.companyResearch.companySize || "Small Business"} • Tech Stack: {opp.companyResearch.keyTechStack?.join(", ") || "Standard"}</p>
+                                  <p className="text-xs text-slate-400">Company size: {opp.companyResearch.companySize || "Not verified"} • Tech stack: {opp.companyResearch.keyTechStack?.join(", ") || "Not verified"}</p>
                                 </div>
                               </div>
 
                               {opp.estimatedDealValue && (
                                 <div className="text-right bg-emerald-950/60 border border-emerald-800/50 px-3 py-1.5 rounded-lg">
-                                  <span className="text-[10px] text-emerald-400 font-medium uppercase tracking-wider block">Estimated Value</span>
+                                  <span className="text-[10px] text-emerald-400 font-medium uppercase tracking-wider block">Owner-entered estimate</span>
                                   <span className="text-sm font-bold text-emerald-300">${opp.estimatedDealValue.toLocaleString()}</span>
                                 </div>
                               )}
@@ -651,7 +620,7 @@ export default function CrmLedgerView({
                               <div className="bg-slate-950/80 border border-slate-800 p-3.5 rounded-lg space-y-2">
                                 <span className="font-semibold text-purple-300 flex items-center gap-1.5">
                                   <Newspaper className="w-3.5 h-3.5 text-purple-400" />
-                                  News Signals & Media Trends
+                                  Verified Company News
                                 </span>
                                 {opp.companyResearch.recentEvents && (
                                   <p className="text-[11px] text-slate-300 italic bg-slate-900/80 p-2 rounded border border-slate-800">
@@ -659,9 +628,9 @@ export default function CrmLedgerView({
                                   </p>
                                 )}
                                 <ul className="space-y-1.5 text-slate-400 text-[11px] list-disc list-inside">
-                                  {opp.companyResearch.newsSignals?.map((sig, i) => (
+                                  {opp.companyResearch.newsSignals?.length ? opp.companyResearch.newsSignals.map((sig, i) => (
                                     <li key={i}>{sig}</li>
-                                  )) || <li>No recent media alerts found.</li>}
+                                  )) : <li>No company news was verified from a first-party source.</li>}
                                 </ul>
                               </div>
 
@@ -669,12 +638,12 @@ export default function CrmLedgerView({
                               <div className="bg-slate-950/80 border border-slate-800 p-3.5 rounded-lg space-y-2">
                                 <span className="font-semibold text-amber-300 flex items-center gap-1.5">
                                   <Users className="w-3.5 h-3.5 text-amber-400" />
-                                  Employee & Staff Pain Points
+                                  Source Evidence
                                 </span>
                                 <ul className="space-y-1.5 text-slate-400 text-[11px] list-disc list-inside">
-                                  {opp.companyResearch.employeePainPoints?.map((pain, i) => (
+                                  {opp.companyResearch.employeePainPoints?.length ? opp.companyResearch.employeePainPoints.map((pain, i) => (
                                     <li key={i}>{pain}</li>
-                                  )) || <li>Manual overhead identified in original post.</li>}
+                                  )) : <li>No source evidence was saved.</li>}
                                 </ul>
                               </div>
 
@@ -682,10 +651,10 @@ export default function CrmLedgerView({
                               <div className="bg-slate-950/80 border border-slate-800 p-3.5 rounded-lg space-y-2">
                                 <span className="font-semibold text-emerald-300 flex items-center gap-1.5">
                                   <Zap className="w-3.5 h-3.5 text-emerald-400" />
-                                  Conversational Icebreakers
+                                  Optional Source-Based Opener
                                 </span>
                                 <div className="space-y-2">
-                                  {opp.companyResearch.icebreakers?.map((ice, i) => (
+                                  {opp.companyResearch.icebreakers?.length ? opp.companyResearch.icebreakers.map((ice, i) => (
                                     <div key={i} className="bg-slate-900 p-2 rounded border border-slate-800 relative group">
                                       <p className="text-[11px] text-slate-300 pr-6">{ice}</p>
                                       <button
@@ -696,28 +665,11 @@ export default function CrmLedgerView({
                                         {copiedIcebreaker === ice ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                                       </button>
                                     </div>
-                                  )) || <p className="text-slate-500">No icebreakers generated.</p>}
+                                  )) : <p className="text-slate-500">No source-based opener is available.</p>}
                                 </div>
                               </div>
                             </div>
 
-                            {/* Follow-up Sequences */}
-                            {opp.followUpSequences && opp.followUpSequences.length > 0 && (
-                              <div className="mt-3 pt-3 border-t border-slate-800">
-                                <span className="text-xs font-semibold text-slate-300 block mb-2">Recommended Follow-Up Sequence Engine:</span>
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                                  {opp.followUpSequences.map(seq => (
-                                    <div key={seq.id} className="bg-slate-950 p-3 rounded-lg border border-slate-800 space-y-1">
-                                      <div className="flex items-center justify-between text-[11px] text-slate-400 font-medium">
-                                        <span>Step {seq.step}: {seq.type} ({seq.scheduledDate})</span>
-                                        <span className="text-indigo-400">{seq.subject}</span>
-                                      </div>
-                                      <p className="text-[11px] text-slate-300 whitespace-pre-wrap line-clamp-3">{seq.body}</p>
-                                    </div>
-                                  ))}
-                                </div>
-                              </div>
-                            )}
                           </div>
                         </td>
                       </tr>

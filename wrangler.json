@@ -3,26 +3,34 @@
   "main": "server.ts",
   "compatibility_date": "2026-08-11",
   "compatibility_flags": [
-    "nodejs_compat"
+    "nodejs_compat",
+    "nodejs_compat_populate_process_env"
   ],
   "vars": {
     "GEMINI_GENERATE_MODEL": "gemini-3.8-flash",
     "GEMINI_LIVE_MODEL": "gemini-3.8-live",
-    "DEEPGRAM_THINK_MODEL": "gemini-3.5-flash"
+    "DEEPGRAM_THINK_MODEL": "gemini-3.5-flash",
+    "LIVE_ASSIST_BASE_URL": "https://live-interview-assist.onrender.com"
   },
   "assets": {
     "directory": "dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application"
   },
-  "routes": [
-    {
-      "pattern": "missedrevenue.org/*",
-      "custom_domain": false
+  "workers_dev": true,
+  "preview_urls": false,
+  "keep_vars": true,
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "invocation_logs": true
     },
-    {
-      "pattern": "www.missedrevenue.org/*",
-      "custom_domain": false
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
     }
-  ]
+  }
 }
