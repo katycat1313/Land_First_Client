@@ -20,12 +20,31 @@
 const http = require("http");
 const https = require("https");
 const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
 const { execFileSync } = require("child_process");
 const { URL } = require("url");
 
+// Load .env and .env.local if present so local token settings work seamlessly
+for (const envFile of [".env", ".env.local"]) {
+  try {
+    const fullPath = path.join(__dirname, envFile);
+    if (fs.existsSync(fullPath)) {
+      const lines = fs.readFileSync(fullPath, "utf8").split(/\r?\n/);
+      for (const line of lines) {
+        const match = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.+?)\s*$/);
+        if (match && !process.env[match[1]]) {
+          process.env[match[1]] = match[2].replace(/^["']|["']$/g, "");
+        }
+      }
+    }
+  } catch { }
+}
+
 const PORT = process.env.SLINGSHOT_PORT || 4000;
+const cliEnableDesktop = process.argv.includes("--desktop");
 const DESKTOP_TOKEN = (process.env.SLINGSHOT_DESKTOP_TOKEN || process.env.OPENCLAW_BRIDGE_TOKEN || "").trim();
-const DESKTOP_CONTROL_ENABLED = process.env.ENABLE_DESKTOP_CONTROL === "true" && DESKTOP_TOKEN.length >= 8;
+const DESKTOP_CONTROL_ENABLED = (process.env.ENABLE_DESKTOP_CONTROL === "true" || cliEnableDesktop) && DESKTOP_TOKEN.length >= 8;
 const OPENCLAW_GATEWAY_URL = (process.env.OPENCLAW_GATEWAY_URL || "").trim().replace(/\/$/, "");
 const OPENCLAW_GATEWAY_TOKEN = (process.env.OPENCLAW_GATEWAY_TOKEN || "").trim();
 
@@ -443,7 +462,8 @@ async function executeFetch(targetUrl, clientReq, clientRes) {
 server.listen(PORT, () => {
   console.log(`====================================================`);
   console.log(`⚡ G14 Slingshot Crawler Bridge is RUNNING on port ${PORT}`);
-  console.log(`🚀 Ready to relay live Reddit, Quora, and forum requests!`);
+  console.log(`🚀 Ready to relay live requests!`);
   console.log(`🔗 Local Health Check: http://localhost:${PORT}/health`);
+  console.log(`🖱️ OpenClaw Desktop Control: ${DESKTOP_CONTROL_ENABLED ? "ENABLED (token required)" : `DISABLED (${DESKTOP_TOKEN.length < 8 ? "set SLINGSHOT_DESKTOP_TOKEN >= 8 chars" : "set ENABLE_DESKTOP_CONTROL=true or pass --desktop"})`}`);
   console.log(`====================================================`);
 });

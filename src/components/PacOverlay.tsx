@@ -4109,9 +4109,13 @@ registerProcessor('pcm-processor', PCMProcessor);
                     </button>
                   </div>
 
-                  <div className="text-[9.5px] text-slate-400 flex items-center justify-between">
-                    <span>Bridge: {openClawStatus.connected ? `🟢 Online (${openClawStatus.os || "ok"})` : "⚪ Offline"}</span>
-                    <button type="button" onClick={refreshOpenClawStatus} className="text-cyan-400 hover:underline cursor-pointer">
+                  <div className="text-[9.5px] text-slate-400 flex items-center justify-between gap-2">
+                    <span>
+                      Bridge: {openClawStatus.connected
+                        ? `🟢 Online (${openClawStatus.os || "ok"} | Desktop ${openClawStatus.bridgeDesktopEnabled ? "Enabled" : "Disabled (403)"})`
+                        : `⚪ Offline${openClawStatus.error ? ` (${openClawStatus.error})` : ""}`}
+                    </span>
+                    <button type="button" onClick={refreshOpenClawStatus} className="text-cyan-400 hover:underline cursor-pointer shrink-0">
                       Refresh
                     </button>
                   </div>

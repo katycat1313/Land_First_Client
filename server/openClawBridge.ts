@@ -201,7 +201,10 @@ export async function probeOpenClawBridge(): Promise<Record<string, any>> {
     return { ...base, connected: false, error: "Bridge URL is not configured." };
   }
   try {
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = {
+      "User-Agent": "LandFirstClient-OpenClaw/1.0",
+      "ngrok-skip-browser-warning": "true"
+    };
     if (bridgeToken) headers.Authorization = `Bearer ${bridgeToken}`;
     const res = await fetch(`${bridgeUrl}/openclaw/status`, {
       headers,
@@ -234,7 +237,11 @@ export async function captureOpenClawScreenshot(): Promise<{ imageDataUrl: strin
     throw new Error("Set the OpenClaw / Slingshot desktop token before requesting a screenshot.");
   }
   const res = await fetch(`${bridgeUrl}/openclaw/screenshot`, {
-    headers: { Authorization: `Bearer ${bridgeToken}` },
+    headers: {
+      Authorization: `Bearer ${bridgeToken}`,
+      "User-Agent": "LandFirstClient-OpenClaw/1.0",
+      "ngrok-skip-browser-warning": "true"
+    },
     signal: AbortSignal.timeout(10000)
   });
   const data: any = await res.json().catch(() => ({}));
@@ -266,7 +273,9 @@ export async function executeOpenClawActions(rawActions: unknown): Promise<{
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${bridgeToken}`
+      Authorization: `Bearer ${bridgeToken}`,
+      "User-Agent": "LandFirstClient-OpenClaw/1.0",
+      "ngrok-skip-browser-warning": "true"
     },
     body: JSON.stringify({ actions }),
     signal: AbortSignal.timeout(20000)
