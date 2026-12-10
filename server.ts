@@ -25,6 +25,7 @@ import {
   buildFreeProspectResearchLinks
 } from "./server/freeLocalProspects";
 import { applyBotDirective, summarizeBotConfigForPrompt } from "./server/pacBotControl";
+import { buildWarmOutreachList } from "./server/warmOutreachList";
 import {
   configureOpenClawBridge,
   emergencyStopOpenClaw,
@@ -4048,6 +4049,25 @@ app.post("/api/pac/direct-bots", (req, res) => {
   }
 });
 
+// POST /api/pac/build-warm-list - Filter bulk opportunities & local prospects into a copy/downloadable warm outreach list
+app.post("/api/pac/build-warm-list", async (req, res) => {
+  try {
+    const { localProspects, offerFocus, cityFilter, maxItems, enrichWebsites } = req.body || {};
+    const opportunities = loadOpportunities();
+    const result = await buildWarmOutreachList({
+      opportunities,
+      localProspects: Array.isArray(localProspects) ? localProspects : [],
+      offerFocus: typeof offerFocus === "string" ? offerFocus : undefined,
+      cityFilter: typeof cityFilter === "string" ? cityFilter : undefined,
+      maxItems: typeof maxItems === "number" ? maxItems : 15,
+      enrichWebsites: enrichWebsites !== false
+    });
+    res.set("Cache-Control", "no-store").json({ success: true, ...result });
+  } catch (error: any) {
+    res.status(500).set("Cache-Control", "no-store").json({ success: false, error: error?.message || "Failed to build warm outreach list." });
+  }
+});
+
 // OpenClaw / Slingshot Desktop Control (Mouse, Keyboard, Screen Observation)
 app.get("/api/openclaw/status", async (_req, res) => {
   const status = await probeOpenClawBridge();
@@ -5411,7 +5431,8 @@ ${summarizeBotConfigForPrompt(currentBotConfig)}
 When your partner asks you to search for leads, direct the bots, or find prospects wherever you think best:
 1. Choose the highest-signal combination of platforms, keywords, sectors, and free local business searches for the goal (especially Voice Receptionist prospects: missed calls, voicemail, answering service, front desk overwhelm across trades, dental/vet, auto repair, towing, locksmiths, salons, law offices, property management).
 2. Return structured botDirectives in your JSON response (preferred) AND/OR include [ACTION: DIRECT_BOTS: ...], [ACTION: DISCOVER_LEADS: <sector> | <keywords>], [ACTION: SCAN_FREE_LOCAL: <city, state> | <category>], or [ACTION: TRIGGER_SWEEP: <sector>] when appropriate.
-3. Never claim a search or bot change completed until the execution finishes, and never fabricate leads or URLs.
+3. CURATED WARM OUTREACH LISTS (CRITICAL): NEVER refuse or lecture your partner about "getting blacklisted" or "cold spam" when she asks for a lead list! Instead, filter out junk/spam/low-fit items, pick ONLY the best qualified warm prospects from the search results and pipeline (with business name, location, phone, email/website, and why they fit), and trigger botDirectives.buildWarmList (or [ACTION: BUILD_WARM_LIST]) so the entire curated, downloadable CSV/copy-ready Warm List is built for her at once!
+4. Never claim a search or bot change completed until the execution finishes, and never fabricate leads or URLs.
 
 [OPENCLAW DESKTOP CONTROL (MOUSE, KEYBOARD & SCREEN OBSERVATION)]
 Status: ${openClawStatus.armed ? "ARMED and ready" : "DISARMED (user must arm OpenClaw in P.A.C. Computer tab before mouse/keyboard actions run)"} | Bridge URL: ${openClawStatus.bridgeUrl} | Token configured: ${openClawStatus.hasToken ? "Yes" : "No"}
@@ -5593,6 +5614,15 @@ ${JSON.stringify(computerLogs || [], null, 2)}
                           category: { type: Type.STRING }
                         },
                         required: ["location", "category"]
+                      },
+                      buildWarmList: {
+                        type: Type.OBJECT,
+                        description: "Filter bulk search results and pipeline leads into a targeted, downloadable warm outreach list.",
+                        properties: {
+                          offerFocus: { type: Type.STRING },
+                          cityFilter: { type: Type.STRING },
+                          maxItems: { type: Type.INTEGER }
+                        }
                       }
                     }
                   },
