@@ -4069,6 +4069,13 @@ registerProcessor('pcm-processor', PCMProcessor);
                       aria-label="OpenClaw bridge URL"
                       className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-800 rounded text-slate-200 focus:outline-none focus:border-amber-500"
                     />
+                    {typeof window !== "undefined" &&
+                      !["localhost", "127.0.0.1"].includes(window.location.hostname) &&
+                      /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::|\/|$)/i.test(openClawUrlInput.trim()) && (
+                        <div className="text-[9.5px] text-amber-300 bg-amber-950/40 border border-amber-500/30 rounded p-2 leading-normal">
+                          ⚠️ You are on the live site ({window.location.hostname}). It cannot reach <code>127.0.0.1</code> on your PC directly—run <code>cloudflared tunnel --url http://localhost:4000</code> and paste the <code>https://....trycloudflare.com</code> URL above.
+                        </div>
+                    )}
                     <input
                       type="password"
                       value={openClawTokenInput}

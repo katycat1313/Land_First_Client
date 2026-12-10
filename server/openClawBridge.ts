@@ -193,12 +193,32 @@ export function getPublicOpenClawConfig() {
   };
 }
 
+function isWorkerRuntime(): boolean {
+  return typeof (globalThis as any).WebSocketPair !== "undefined";
+}
+
+function isLocalhostUrl(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === "localhost" || host === "127.0.0.1";
+  } catch {
+    return false;
+  }
+}
+
 export async function probeOpenClawBridge(): Promise<Record<string, any>> {
   const base = getPublicOpenClawConfig();
   const bridgeUrl = getEffectiveBridgeUrl();
   const bridgeToken = getEffectiveBridgeToken();
   if (!bridgeUrl) {
     return { ...base, connected: false, error: "Bridge URL is not configured." };
+  }
+  if (isWorkerRuntime() && isLocalhostUrl(bridgeUrl)) {
+    return {
+      ...base,
+      connected: false,
+      error: "Live site cannot reach 127.0.0.1/localhost. Run cloudflared tunnel --url http://localhost:4000 on your PC and enter the https://....trycloudflare.com URL."
+    };
   }
   try {
     const headers: Record<string, string> = {
@@ -232,6 +252,9 @@ export async function captureOpenClawScreenshot(): Promise<{ imageDataUrl: strin
     throw new Error("OpenClaw desktop control is disarmed. Arm it in P.A.C. Computer tab first.");
   }
   const bridgeUrl = getEffectiveBridgeUrl();
+  if (isWorkerRuntime() && isLocalhostUrl(bridgeUrl)) {
+    throw new Error("Your live Cloudflare site cannot reach http://127.0.0.1:4000 on your PC. Start g14-slingshot.cjs + `cloudflared tunnel --url http://localhost:4000` on your PC and paste the https://....trycloudflare.com URL.");
+  }
   const bridgeToken = getEffectiveBridgeToken();
   if (!bridgeToken) {
     throw new Error("Set the OpenClaw / Slingshot desktop token before requesting a screenshot.");
@@ -244,9 +267,12 @@ export async function captureOpenClawScreenshot(): Promise<{ imageDataUrl: strin
     },
     signal: AbortSignal.timeout(10000)
   });
-  const data: any = await res.json().catch(() => ({}));
+  const rawText = await res.text().catch(() => "");
+  let data: any = {};
+  try { data = rawText ? JSON.parse(rawText) : {}; } catch { }
   if (!res.ok || !data?.imageDataUrl) {
-    throw new Error(data?.error || `Screenshot failed (HTTP ${res.status}).`);
+    const snippet = !data?.error && rawText ? `: ${rawText.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 140)}` : "";
+    throw new Error(data?.error || `Screenshot failed (HTTP ${res.status})${snippet}`);
   }
   return {
     imageDataUrl: String(data.imageDataUrl),
@@ -264,6 +290,9 @@ export async function executeOpenClawActions(rawActions: unknown): Promise<{
     throw new Error("OpenClaw desktop control is disarmed. Arm it in P.A.C. Computer tab before running mouse/keyboard actions.");
   }
   const bridgeUrl = getEffectiveBridgeUrl();
+  if (isWorkerRuntime() && isLocalhostUrl(bridgeUrl)) {
+    throw new Error("Your live Cloudflare site cannot reach http://127.0.0.1:4000 on your PC. Paste your https://....trycloudflare.com tunnel URL first.");
+  }
   const bridgeToken = getEffectiveBridgeToken();
   if (!bridgeToken) {
     throw new Error("OpenClaw / Slingshot desktop token is missing.");
@@ -280,9 +309,12 @@ export async function executeOpenClawActions(rawActions: unknown): Promise<{
     body: JSON.stringify({ actions }),
     signal: AbortSignal.timeout(20000)
   });
-  const data: any = await res.json().catch(() => ({}));
+  const rawText = await res.text().catch(() => "");
+  let data: any = {};
+  try { data = rawText ? JSON.parse(rawText) : {}; } catch { }
   if (!res.ok) {
-    throw new Error(data?.error || `Desktop action bridge returned HTTP ${res.status}.`);
+    const snippet = !data?.error && rawText ? `: ${rawText.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 140)}` : "";
+    throw new Error(data?.error || `Desktop action bridge returned HTTP ${res.status}${snippet}`);
   }
   return {
     success: Boolean(data?.success ?? true),
