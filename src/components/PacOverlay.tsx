@@ -1523,17 +1523,27 @@ export default function PacOverlay({
     }
   }, [messages, pacStatus]);
 
-  // Keep floating panel inside window boundaries on resize
+  // Keep floating panel inside window boundaries on resize (e.g. when DevTools opens)
+  const clampPacPosition = (pos: { x: number; y: number }, minimized = isMinimized) => {
+    if (typeof window === "undefined") return pos;
+    const panelWidth = Math.min(420, Math.max(280, window.innerWidth - 16));
+    const maxX = Math.max(8, window.innerWidth - panelWidth - 8);
+    const reserveHeight = minimized ? 72 : Math.min(320, Math.max(180, Math.floor(window.innerHeight * 0.45)));
+    const maxY = Math.max(8, window.innerHeight - reserveHeight);
+    return {
+      x: Math.max(8, Math.min(pos.x, maxX)),
+      y: Math.max(8, Math.min(pos.y, maxY))
+    };
+  };
+
   useEffect(() => {
     const handleResize = () => {
-      setPosition(prev => ({
-        x: Math.min(prev.x, window.innerWidth - 440),
-        y: Math.min(prev.y, window.innerHeight - 500)
-      }));
+      setPosition(prev => clampPacPosition(prev, isMinimized));
     };
+    handleResize();
     window.addEventListener("resize", handleResize);
     return () => window.removeEventListener("resize", handleResize);
-  }, []);
+  }, [isMinimized, isOpen]);
 
   // Draggable implementation
   const handleMouseDown = (e: React.MouseEvent) => {
@@ -1556,10 +1566,10 @@ export default function PacOverlay({
       const dx = e.clientX - dragRef.current.startX;
       const dy = e.clientY - dragRef.current.startY;
 
-      const newX = Math.max(10, Math.min(window.innerWidth - 420, dragRef.current.posX + dx));
-      const newY = Math.max(10, Math.min(window.innerHeight - 100, dragRef.current.posY + dy));
-
-      setPosition({ x: newX, y: newY });
+      setPosition(clampPacPosition({
+        x: dragRef.current.posX + dx,
+        y: dragRef.current.posY + dy
+      }));
     };
 
     const handleMouseUp = () => {
@@ -1768,8 +1778,10 @@ export default function PacOverlay({
           source.connect(audioCtxRef.current.destination);
           activeSourcesRef.current.push(source);
           source.onended = () => {
+            lastAgentAudioAtRef.current = Date.now();
             activeSourcesRef.current = activeSourcesRef.current.filter(src => src !== source);
-            if (activeSourcesRef.current.length === 0 && !dgAgentSpeakingRef.current) {
+            if (activeSourcesRef.current.length === 0) {
+              dgAgentSpeakingRef.current = false;
               syncPacReadyStatus();
             }
           };
@@ -1814,6 +1826,7 @@ export default function PacOverlay({
         lastAgentAudioAtRef.current = Date.now();
         activeSourcesRef.current = activeSourcesRef.current.filter(src => src !== source);
         if (activeSourcesRef.current.length === 0) {
+          dgAgentSpeakingRef.current = false;
           setPacStatus("listening");
         }
       };
@@ -2354,10 +2367,8 @@ Tools: list_opportunities, pull_up_card, update_opportunity_card, get_bot_config
           return;
         }
         if (event.data instanceof Blob || event.data instanceof ArrayBuffer) {
-          if (isHumanSpeakingRef.current) {
-            interruptAssistantPlayback("local VAD");
-            return;
-          }
+          dgAgentSpeakingRef.current = true;
+          lastAgentAudioAtRef.current = Date.now();
           playPcmChunk(event.data);
         } else if (typeof event.data === "string") {
           if (!event.data.includes("LatencyReport")) {
@@ -2930,10 +2941,11 @@ Tools: list_opportunities, pull_up_card, update_opportunity_card, get_bot_config
               setDgLifecycleStatus("Error");
               setPacStatus("idle");
               setComputerLogs(prev => [...prev, `[DEEPGRAM-AGENT-ERR] ${msg.description || msg.message || "Voice Agent Error"}`]);
+            } else if (msg.type === "AgentStartedSpeaking") {
+              dgAgentSpeakingRef.current = true;
+              setPacStatus("speaking");
             } else if (msg.type === "AgentMessage" || (msg.type === "ConversationText" && msg.role === "assistant")) {
               ignoreAudioRef.current = false;
-              dgAgentSpeakingRef.current = true;
-              lastAgentAudioAtRef.current = Date.now();
               const text = msg.transcript || msg.content;
               if (text && text.trim()) {
                 assistantAccumulatedTextRef.current += " " + text;
@@ -2998,8 +3010,8 @@ Tools: list_opportunities, pull_up_card, update_opportunity_card, get_bot_config
               bargeInActiveRef.current = false;
               ignoreAudioRef.current = false;
               dgAgentSpeakingRef.current = false;
-              lastAgentAudioAtRef.current = Date.now();
               if (activeSourcesRef.current.length === 0) {
+                lastAgentAudioAtRef.current = Date.now();
                 syncPacReadyStatus();
               }
 
@@ -3122,7 +3134,16 @@ Tools: list_opportunities, pull_up_card, update_opportunity_card, get_bot_config
       }
       const audioCtx = audioCtxRef.current;
       if (audioCtx.state === "suspended") {
-        await audioCtx.resume();
+        await audioCtx.resume().catch(() => {});
+        if (audioCtx.state === "suspended") {
+          const unlockOnGesture = () => {
+            audioCtx.resume().catch(() => {});
+            window.removeEventListener("pointerdown", unlockOnGesture);
+            window.removeEventListener("keydown", unlockOnGesture);
+          };
+          window.addEventListener("pointerdown", unlockOnGesture, { once: true });
+          window.addEventListener("keydown", unlockOnGesture, { once: true });
+        }
       }
       if (sessionId !== dgMicSessionIdRef.current) {
         return;
@@ -3130,15 +3151,28 @@ Tools: list_opportunities, pull_up_card, update_opportunity_card, get_bot_config
 
       const sendMicPcmFrame = (inputBuffer: Float32Array) => {
         if (!dgSocketRef.current || dgSocketRef.current.readyState !== WebSocket.OPEN) return;
-        // Mute upstream PCM while assistant audio is playing or within 900ms tail reverb
-        // window so P.A.C.'s own speaker output cannot loop back into STT as "user".
-        const withinReverbWindow = Date.now() - lastAgentAudioAtRef.current < 900;
-        if (!isSpeakerMutedRef.current && (dgAgentSpeakingRef.current || activeSourcesRef.current.length > 0 || withinReverbWindow)) {
+        // Gate mic frames ONLY while speaker audio buffers are actively playing right now
+        // (backed by source.onended) plus a short 350ms post-playback tail so WebSocket
+        // text/state races can never permanently mute the microphone.
+        const isPlaybackActive = activeSourcesRef.current.length > 0 && audioCtxRef.current?.state === "running";
+        const withinReverbWindow = Date.now() - lastAgentAudioAtRef.current < 350;
+        if (!isSpeakerMutedRef.current && (isPlaybackActive || withinReverbWindow)) {
           return;
         }
-        const pcm16 = new Int16Array(inputBuffer.length);
-        for (let i = 0; i < inputBuffer.length; i++) {
-          const s = Math.max(-1, Math.min(1, inputBuffer[i]));
+        const sourceRate = audioCtx.sampleRate || 16000;
+        let samples = inputBuffer;
+        if (sourceRate !== 16000 && sourceRate > 16000) {
+          const ratio = sourceRate / 16000;
+          const outLen = Math.max(1, Math.floor(inputBuffer.length / ratio));
+          const resampled = new Float32Array(outLen);
+          for (let i = 0; i < outLen; i++) {
+            resampled[i] = inputBuffer[Math.min(inputBuffer.length - 1, Math.round(i * ratio))];
+          }
+          samples = resampled;
+        }
+        const pcm16 = new Int16Array(samples.length);
+        for (let i = 0; i < samples.length; i++) {
+          const s = Math.max(-1, Math.min(1, samples[i]));
           pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
         }
         dgSocketRef.current.send(new Uint8Array(pcm16.buffer));
@@ -3947,12 +3981,17 @@ registerProcessor('pcm-processor', PCMProcessor);
 
   return (
     <div
-      style={{ left: `${position.x}px`, top: `${position.y}px` }}
+      style={{
+        left: `${position.x}px`,
+        top: `${position.y}px`,
+        maxWidth: "calc(100vw - 16px)",
+        maxHeight: isMinimized ? undefined : `calc(100vh - ${Math.max(12, position.y + 8)}px)`
+      }}
       className={`fixed w-[420px] rounded-2xl bg-gradient-to-b from-[#042f2e]/98 via-[#064e3b]/98 to-[#022c22]/98 border-2 ${pacStatus === "speaking" ? "border-cyan-400 shadow-[0_0_35px_rgba(34,211,238,0.4)]" :
           pacStatus === "listening" ? "border-emerald-400 shadow-[0_0_35px_rgba(52,211,153,0.4)]" :
             pacStatus === "thinking" ? "border-teal-300 shadow-[0_0_35px_rgba(45,212,191,0.4)]" :
               "border-teal-400/70 shadow-[0_0_40px_rgba(20,184,166,0.35)]"
-        } shadow-2xl backdrop-blur-md transition-all duration-200 z-50 overflow-hidden flex flex-col ${isMinimized ? "h-auto" : "h-[580px] max-h-[90vh]"
+        } shadow-2xl backdrop-blur-md transition-all duration-200 z-50 overflow-hidden flex flex-col ${isMinimized ? "h-auto" : "h-[580px]"
         }`}
       onMouseDown={handleMouseDown}
       id="pac-floating-widget"
