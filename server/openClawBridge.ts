@@ -133,11 +133,33 @@ type OpenClawRuntimeState = {
 };
 
 const state: OpenClawRuntimeState = {
-  bridgeUrl: process.env.OPENCLAW_BRIDGE_URL || process.env.G14_TUNNEL_URL || "http://127.0.0.1:4000",
-  bridgeToken: process.env.OPENCLAW_BRIDGE_TOKEN || process.env.SLINGSHOT_DESKTOP_TOKEN || "",
+  bridgeUrl: "",
+  bridgeToken: "",
   armed: false,
   lastEmergencyStopAt: null
 };
+
+function readRuntimeEnv(name: string): string {
+  const workerEnv = (globalThis as any).__workerEnv;
+  if (workerEnv && typeof workerEnv === "object" && typeof workerEnv[name] === "string" && workerEnv[name].trim()) {
+    return workerEnv[name].trim();
+  }
+  const procVal = process.env[name];
+  return typeof procVal === "string" ? procVal.trim() : "";
+}
+
+function getEffectiveBridgeUrl(): string {
+  return state.bridgeUrl
+    || readRuntimeEnv("OPENCLAW_BRIDGE_URL")
+    || readRuntimeEnv("G14_TUNNEL_URL")
+    || "http://127.0.0.1:4000";
+}
+
+function getEffectiveBridgeToken(): string {
+  return state.bridgeToken
+    || readRuntimeEnv("OPENCLAW_BRIDGE_TOKEN")
+    || readRuntimeEnv("SLINGSHOT_DESKTOP_TOKEN");
+}
 
 export function configureOpenClawBridge(input: {
   bridgeUrl?: string;
@@ -164,8 +186,8 @@ export function emergencyStopOpenClaw() {
 
 export function getPublicOpenClawConfig() {
   return {
-    bridgeUrl: state.bridgeUrl,
-    hasToken: Boolean(state.bridgeToken),
+    bridgeUrl: getEffectiveBridgeUrl(),
+    hasToken: Boolean(getEffectiveBridgeToken()),
     armed: state.armed,
     lastEmergencyStopAt: state.lastEmergencyStopAt
   };
@@ -173,13 +195,15 @@ export function getPublicOpenClawConfig() {
 
 export async function probeOpenClawBridge(): Promise<Record<string, any>> {
   const base = getPublicOpenClawConfig();
-  if (!state.bridgeUrl) {
+  const bridgeUrl = getEffectiveBridgeUrl();
+  const bridgeToken = getEffectiveBridgeToken();
+  if (!bridgeUrl) {
     return { ...base, connected: false, error: "Bridge URL is not configured." };
   }
   try {
     const headers: Record<string, string> = {};
-    if (state.bridgeToken) headers.Authorization = `Bearer ${state.bridgeToken}`;
-    const res = await fetch(`${state.bridgeUrl}/openclaw/status`, {
+    if (bridgeToken) headers.Authorization = `Bearer ${bridgeToken}`;
+    const res = await fetch(`${bridgeUrl}/openclaw/status`, {
       headers,
       signal: AbortSignal.timeout(5000)
     });
@@ -204,11 +228,13 @@ export async function captureOpenClawScreenshot(): Promise<{ imageDataUrl: strin
   if (!state.armed) {
     throw new Error("OpenClaw desktop control is disarmed. Arm it in P.A.C. Computer tab first.");
   }
-  if (!state.bridgeToken) {
+  const bridgeUrl = getEffectiveBridgeUrl();
+  const bridgeToken = getEffectiveBridgeToken();
+  if (!bridgeToken) {
     throw new Error("Set the OpenClaw / Slingshot desktop token before requesting a screenshot.");
   }
-  const res = await fetch(`${state.bridgeUrl}/openclaw/screenshot`, {
-    headers: { Authorization: `Bearer ${state.bridgeToken}` },
+  const res = await fetch(`${bridgeUrl}/openclaw/screenshot`, {
+    headers: { Authorization: `Bearer ${bridgeToken}` },
     signal: AbortSignal.timeout(10000)
   });
   const data: any = await res.json().catch(() => ({}));
@@ -230,15 +256,17 @@ export async function executeOpenClawActions(rawActions: unknown): Promise<{
   if (!state.armed) {
     throw new Error("OpenClaw desktop control is disarmed. Arm it in P.A.C. Computer tab before running mouse/keyboard actions.");
   }
-  if (!state.bridgeToken) {
+  const bridgeUrl = getEffectiveBridgeUrl();
+  const bridgeToken = getEffectiveBridgeToken();
+  if (!bridgeToken) {
     throw new Error("OpenClaw / Slingshot desktop token is missing.");
   }
   const actions = validateDesktopActions(rawActions);
-  const res = await fetch(`${state.bridgeUrl}/openclaw/action`, {
+  const res = await fetch(`${bridgeUrl}/openclaw/action`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${state.bridgeToken}`
+      Authorization: `Bearer ${bridgeToken}`
     },
     body: JSON.stringify({ actions }),
     signal: AbortSignal.timeout(20000)
