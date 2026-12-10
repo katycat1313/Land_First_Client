@@ -745,6 +745,74 @@ export default function App() {
     }
   };
 
+  const handlePacFreeLocalProspectScan = async (location: string, category: string) => {
+    setLocalProspectProvider("free-osm");
+    setLocalProspectLocation(location);
+    setLocalProspectCategory(category);
+    setIsScanningLocalProspects(true);
+    setLocalProspectError("");
+    setLocalProspectResults([]);
+    try {
+      const response = await apiFetch("/api/local-prospects/free-scan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ location: location.trim(), category, maxResults: 15 })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Free OpenStreetMap scan failed.");
+      setLocalProspectResults(data.results || []);
+      setFreeResearchLinks(Array.isArray(data.researchLinks) ? data.researchLinks : []);
+      return {
+        success: true,
+        count: Array.isArray(data.results) ? data.results.length : 0,
+        results: Array.isArray(data.results) ? data.results : []
+      };
+    } catch (error: any) {
+      const message = error.message || "Free OpenStreetMap scan failed.";
+      setLocalProspectError(message);
+      return { success: false, count: 0, error: message };
+    } finally {
+      setIsScanningLocalProspects(false);
+    }
+  };
+
+  const handlePacDiscoverySweep = async (params: {
+    sector: string;
+    keyword?: string;
+    discoveryMode?: "semantic" | "literal";
+  }) => {
+    setIsDiscovering(true);
+    setDiscoverySector(params.sector || "Voice Receptionist (Missed Calls & Answering)");
+    if (params.keyword !== undefined) setDiscoveryKeyword(params.keyword);
+    if (params.discoveryMode) setDiscoveryMode(params.discoveryMode);
+    setDiscoveryTrace([]);
+    setDiscoveryMessage(`P.A.C. launched autonomous AI discovery for "${params.sector}"...`);
+    try {
+      const response = await apiFetch("/api/opportunities/discover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sector: params.sector || "Voice Receptionist (Missed Calls & Answering)",
+          keyword: params.keyword || "",
+          discoveryMode: params.discoveryMode || "semantic"
+        })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Discovery failed.");
+      if (Array.isArray(data.trace)) setDiscoveryTrace(data.trace);
+      const list = Array.isArray(data.opportunities) ? data.opportunities : [];
+      await fetchData();
+      setDiscoveryMessage(`P.A.C. discovery finished: ${list.length} qualified lead(s) found.`);
+      return { success: true, count: list.length, trace: data.trace };
+    } catch (error: any) {
+      const msg = error?.message || "Discovery failed.";
+      setDiscoveryMessage(`Error: ${msg}`);
+      return { success: false, count: 0, error: msg };
+    } finally {
+      setIsDiscovering(false);
+    }
+  };
+
   // 4. Manual Post Analysis Sandbox
   const handleAnalyzeCustom = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -3023,6 +3091,9 @@ export default function App() {
         onNavigateView={setActiveView}
         onSelectOpportunity={setSelectedOpp}
         onTriggerLocalProspectScan={handlePacLocalProspectScan}
+        onTriggerFreeLocalProspectScan={handlePacFreeLocalProspectScan}
+        onTriggerDiscoverySweep={handlePacDiscoverySweep}
+        onBotConfigUpdated={fetchData}
         onTriggerLeadSweep={handlePacLeadSweep}
         onStartCallAssist={handleSendToLiveAssist}
       />
