@@ -88,6 +88,8 @@ export async function generateSemanticQueries(targetSector: string, keyword: str
 
     const sectorAudienceFocus = targetSector === "Marketing agency"
       ? `Marketing-agency focus: Search specifically for first-person posts by agency owners, founders, partners, directors, department heads, account directors, operations leads, or other people who can influence purchasing. Target posts describing an active operational problem or explicitly asking for recommendations, tools, services, vendors, advice, or a better way to work. Prioritize client reporting, approvals, campaign handoffs, scope creep, lead qualification, attribution, account management, content review, capacity planning, and retaining clients. Exclude posts by people merely promoting an agency or selling a product.`
+      : /Voice Receptionist|Front Desk|Auto Repair|Law Firms|Salons/i.test(targetSector)
+      ? `Voice-receptionist focus: Search for first-person complaints, questions, or frustrations from business owners, office managers, contractors, clinic staff, or customers about missed calls, unanswered phones, long hold times, bad answering services, after-hours emergency dispatch, front-desk overwhelm, appointment no-shows, or receptionist turnover.`
       : "";
 
     const keywordList = keyword
@@ -124,6 +126,36 @@ export async function generateSemanticQueries(targetSector: string, keyword: str
   }
 
   const sectorKeywords: Record<string, string[]> = {
+    "Voice Receptionist (Missed Calls & Answering)": [
+      "missed calls losing customers small business",
+      "answering service terrible unreliable complaint",
+      "front desk overwhelmed phone ringing nonstop",
+      "after hours calls going to voicemail"
+    ],
+    "Dental, Medical & Vet Front Desk": [
+      "dental front desk overwhelmed missed patient calls",
+      "veterinary clinic receptionist turnover phone",
+      "patients complaining on hold forever clinic",
+      "appointment scheduling phone tag clinic"
+    ],
+    "Auto Repair, Towing & Locksmiths": [
+      "auto repair shop missing calls while working",
+      "towing dispatch after hours missed call",
+      "locksmith answering service overpriced",
+      "mechanic shop phone ringing nonstop front desk"
+    ],
+    "Law Firms, CPAs & Clinics (Intake)": [
+      "law firm intake calls missed after hours",
+      "answering service for attorneys terrible",
+      "client complaining nobody answers phone office",
+      "receptionist sick out office calls piling up"
+    ],
+    "Salons, Spas & Wellness Booking": [
+      "hair salon missing booking calls while with clients",
+      "medspa front desk overwhelmed phone calls",
+      "appointment no show reminder phone call",
+      "receptionist rude complain customer salon"
+    ],
     "Home Service Contractors (HVAC/Plumbing)": [
       "hvac dispatch software headache",
       "plumber lost invoice spreadsheet",

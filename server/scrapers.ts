@@ -465,8 +465,73 @@ export async function scrapeGitHubIssues(keyword: string, sector: string, semant
   return results;
 }
 
-export async function scrapeMastodonStatuses(keyword: string, sector: string): Promise<any[]> {
-  return [];
+export async function scrapeMastodonStatuses(keyword: string, sector: string, semanticQueries?: string[], budget?: SubrequestBudget): Promise<any[]> {
+  const tags = new Set<string>();
+  const rawHints = [keyword, ...(semanticQueries || [])].join(" ").toLowerCase();
+  if (/voice|receptionist|missed call|answering|phone|front desk|voicemail/.test(rawHints) || /voice receptionist|dental|auto repair|salon|law/i.test(sector)) {
+    tags.add("smallbusiness");
+    tags.add("customerservice");
+  } else if (/real estate|property/i.test(sector)) {
+    tags.add("realestate");
+    tags.add("smallbusiness");
+  } else if (/hvac|plumb|roof|contract/i.test(sector)) {
+    tags.add("smallbusiness");
+    tags.add("trades");
+  } else {
+    tags.add("smallbusiness");
+    tags.add("entrepreneur");
+  }
+
+  for (const token of (keyword || "").toLowerCase().split(/[\s,]+/)) {
+    const clean = token.replace(/[^a-z0-9]/g, "");
+    if (clean.length >= 4 && clean.length <= 24) {
+      tags.add(clean);
+      break;
+    }
+  }
+
+  const tagList = Array.from(tags).slice(0, 2);
+  const cacheKey = `mastodon-${sector || "All"}-${tagList.join("|")}`;
+  const cached = scraperCache[cacheKey];
+  if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) return cached.data;
+
+  const results: any[] = [];
+  for (const tag of tagList) {
+    if (budget && budget.remaining <= 0) break;
+    try {
+      const response = await fetchWithSlingshot(`https://mastodon.social/api/v1/timelines/tag/${encodeURIComponent(tag)}?limit=20`, {
+        headers: { "Accept": "application/json", "User-Agent": "LandFirstClient/1.0" }
+      }, budget);
+      if (!response.ok) {
+        console.warn(`[Mastodon] Tag #${tag} returned HTTP ${response.status}.`);
+        continue;
+      }
+      const statuses: any = await response.json();
+      if (!Array.isArray(statuses)) continue;
+      for (const status of statuses) {
+        if (!status || status.reblog) continue;
+        const timestamp = Date.parse(status.created_at || "");
+        if (!Number.isFinite(timestamp) || Date.now() - timestamp > MAX_POST_AGE_MS || Date.now() - timestamp < -5 * 60 * 1000) continue;
+        const body = cleanHtmlAndCdata(status.content || "");
+        if (body.length < 30 || !status.url) continue;
+        const id = `mastodon-${status.id}`;
+        if (results.some(item => item.id === id)) continue;
+        results.push({
+          id,
+          author: cleanAuthorUsername(status.account?.acct || status.account?.username || "Mastodon user"),
+          sourcePlatform: `Mastodon (#${tag})`,
+          sourceUrl: status.url,
+          text: body.slice(0, 2000),
+          title: body.slice(0, 110) + (body.length > 110 ? "..." : ""),
+          timestamp
+        });
+      }
+    } catch (error: any) {
+      console.warn(`[Mastodon] Tag #${tag} failed: ${error?.message || error}`);
+    }
+  }
+  scraperCache[cacheKey] = { timestamp: Date.now(), data: results };
+  return results;
 }
 
 export async function scrapeStackExchange(keyword: string, sector: string, semanticQueries?: string[], budget?: SubrequestBudget): Promise<any[]> {
@@ -474,38 +539,50 @@ export async function scrapeStackExchange(keyword: string, sector: string, seman
   const cacheKey = `stackexchange-${sector || "All"}-${query}`;
   const cached = scraperCache[cacheKey];
   if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) return cached.data;
-  const params = new URLSearchParams({
-    order: "desc", sort: "creation", fromdate: String(freshnessCutoffSeconds()),
-    site: "smallbusiness", q: query, pagesize: "20", filter: "withbody"
-  });
-  try {
-    const response = await fetchWithSlingshot(`https://api.stackexchange.com/2.3/search/advanced?${params}`, {
-      headers: { "Accept": "application/json", "User-Agent": "LandFirstClient/1.0" }
-    }, budget);
-    if (!response.ok) {
-      console.warn(`[Stack Exchange] Search returned HTTP ${response.status}.`);
-      return [];
-    }
-    const data: any = await response.json();
-    const results = (data?.items || []).flatMap((item: any) => {
-      const timestamp = Number(item.creation_date) * 1000;
-      if (!Number.isFinite(timestamp) || Date.now() - timestamp > MAX_POST_AGE_MS || Date.now() - timestamp < -5 * 60 * 1000 || !item.link || !item.title || !item.body) return [];
-      return [{
-        id: `stackexchange-${item.question_id}`,
-        author: item.owner?.display_name || "Stack Exchange user",
-        sourcePlatform: "Stack Exchange (Small Business)",
-        sourceUrl: item.link,
-        text: `${cleanHtmlAndCdata(item.title)}\n\n${cleanHtmlAndCdata(item.body)}`.slice(0, 2500),
-        title: cleanHtmlAndCdata(item.title),
-        timestamp
-      }];
+
+  const sites: Array<{ site: string; label: string }> = [
+    { site: "workplace", label: "Stack Exchange (Workplace)" },
+    { site: "freelancing", label: "Stack Exchange (Freelancing)" }
+  ];
+
+  const results: any[] = [];
+  for (const target of sites) {
+    if (budget && budget.remaining <= 0) break;
+    const params = new URLSearchParams({
+      order: "desc", sort: "creation", fromdate: String(freshnessCutoffSeconds()),
+      site: target.site, q: query, pagesize: "15", filter: "withbody"
     });
-    scraperCache[cacheKey] = { timestamp: Date.now(), data: results };
-    return results;
-  } catch (error: any) {
-    console.warn(`[Stack Exchange] Search failed: ${error?.message || error}`);
-    return [];
+    try {
+      const response = await fetchWithSlingshot(`https://api.stackexchange.com/2.3/search/advanced?${params}`, {
+        headers: { "Accept": "application/json", "User-Agent": "LandFirstClient/1.0" }
+      }, budget);
+      if (!response.ok) {
+        console.warn(`[Stack Exchange] ${target.site} returned HTTP ${response.status}.`);
+        continue;
+      }
+      const data: any = await response.json();
+      for (const item of data?.items || []) {
+        const timestamp = Number(item.creation_date) * 1000;
+        if (!Number.isFinite(timestamp) || Date.now() - timestamp > MAX_POST_AGE_MS || Date.now() - timestamp < -5 * 60 * 1000 || !item.link || !item.title || !item.body) continue;
+        const id = `stackexchange-${target.site}-${item.question_id}`;
+        if (results.some(existing => existing.id === id)) continue;
+        results.push({
+          id,
+          author: item.owner?.display_name || "Stack Exchange user",
+          sourcePlatform: target.label,
+          sourceUrl: item.link,
+          text: `${cleanHtmlAndCdata(item.title)}\n\n${cleanHtmlAndCdata(item.body)}`.slice(0, 2500),
+          title: cleanHtmlAndCdata(item.title),
+          timestamp
+        });
+      }
+      if (results.length >= 5) break;
+    } catch (error: any) {
+      console.warn(`[Stack Exchange] ${target.site} search failed: ${error?.message || error}`);
+    }
   }
+  scraperCache[cacheKey] = { timestamp: Date.now(), data: results };
+  return results;
 }
 
 export async function scrapeDiscordMessages(botToken: string, channelId: string): Promise<any[]> {
@@ -544,6 +621,11 @@ export function scoreBuyerIntent(text: string): { score: number; signals: string
   const BUYING_INTENT_PHRASES = ["willing to pay", "budget for", "looking to hire", "does anyone know a tool", "recommend a tool", "looking for a solution"];
   const FRUSTRATION_PHRASES = ["so frustrated", "sick of", "tired of", "hate doing", "waste of time", "nightmare", "fed up"];
   const MANUAL_PAIN_PHRASES = ["manually", "by hand", "spreadsheet", "excel", "copy and paste", "hours every week"];
+  const VOICE_RECEPTIONIST_PAIN_PHRASES = [
+    "missed call", "missed calls", "missing calls", "answering service", "voice receptionist",
+    "ai receptionist", "front desk", "voicemail", "nobody answers", "never answers",
+    "phone tag", "after hours", "after-hours", "hold time", "call overflow", "receptionist"
+  ];
   const PROMOTIONAL_PHRASES = ["i built", "i made", "i launched", "check out my", "beta users", "discount code"];
 
   const lower = (text || "").toLowerCase();
@@ -561,6 +643,9 @@ export function scoreBuyerIntent(text: string): { score: number; signals: string
   }
   for (const p of MANUAL_PAIN_PHRASES) {
     if (lower.includes(p)) { score += 1; signals.push(`manual-pain:"${p}"`); }
+  }
+  for (const p of VOICE_RECEPTIONIST_PAIN_PHRASES) {
+    if (lower.includes(p)) { score += 3; signals.push(`voice-pain:"${p}"`); }
   }
   for (const p of PROMOTIONAL_PHRASES) {
     if (lower.includes(p)) { score -= 4; signals.push(`promotional:"${p}"`); }
@@ -673,6 +758,21 @@ export async function executeBotFleetSweep(config: any, options?: { platform?: s
       const hits = await scrapeWithFirecrawl(primaryTarget.urlOrPath, primaryTarget.name || "Web Target");
       rawScrapedPool.push(...hits);
       logs.push(`[Firecrawl] Extracted ${hits.length} page(s) from ${primaryTarget.name}.`);
+    } else if (targetPlatform.platformId === "hn") {
+      logs.push(`[Hacker News] Scanning fresh comments for "${targetSector}"...`);
+      const hits = await scrapeHackerNewsComments(targetKeyword, targetSector, undefined, subrequestBudget);
+      rawScrapedPool.push(...hits);
+      logs.push(`[Hacker News] Retrieved ${hits.length} comment(s).`);
+    } else if (targetPlatform.platformId === "stackexchange") {
+      logs.push(`[Stack Exchange] Scanning Workplace & Freelancing questions for "${targetSector}"...`);
+      const hits = await scrapeStackExchange(targetKeyword, targetSector, undefined, subrequestBudget);
+      rawScrapedPool.push(...hits);
+      logs.push(`[Stack Exchange] Retrieved ${hits.length} question(s).`);
+    } else if (targetPlatform.platformId === "mastodon") {
+      logs.push(`[Mastodon] Scanning public hashtag timelines for "${targetSector}"...`);
+      const hits = await scrapeMastodonStatuses(targetKeyword, targetSector, undefined, subrequestBudget);
+      rawScrapedPool.push(...hits);
+      logs.push(`[Mastodon] Retrieved ${hits.length} status(es).`);
     } else if (targetPlatform.platformId === "discord" && targetPlatform.botToken) {
       const activeTargets = targetPlatform.targets?.filter((t: any) => t.isEnabled) || [];
       const primaryTarget = activeTargets[0] || { urlOrPath: "general", name: "Contractor Server" };

@@ -19,6 +19,11 @@ import {
 } from "./server/db";
 import { GIVEAWAY_BLUEPRINTS, formatGiveawayBlueprintsForPrompt, selectGiveawayBlueprints } from "./server/giveawayBlueprints";
 import { LOCAL_BUSINESS_CATEGORIES, scanGooglePlaces } from "./server/googlePlaces";
+import {
+  FREE_LOCAL_PROSPECT_CATEGORIES,
+  scanFreeLocalProspects,
+  buildFreeProspectResearchLinks
+} from "./server/freeLocalProspects";
 import { formatSocialPlatformProfilesForPrompt, getSocialPlatformProfile } from "./server/socialPlatformProfiles";
 import { findOpenVisualReferences } from "./server/visualReferences";
 import { discoverContractWork } from "./server/contractJobs";
@@ -1129,6 +1134,38 @@ app.post("/api/local-prospects/scan", async (req, res) => {
   }
 });
 
+// 100% Free OpenStreetMap (Nominatim) local business lookup — zero API key required.
+app.get("/api/local-prospects/free-categories", (_req, res) => {
+  res.set("Cache-Control", "no-store").json(FREE_LOCAL_PROSPECT_CATEGORIES);
+});
+
+app.post("/api/local-prospects/free-scan", async (req, res) => {
+  try {
+    const { results, researchLinks } = await scanFreeLocalProspects(req.body || {});
+    res.set("Cache-Control", "no-store").json({
+      success: true,
+      scannedAt: new Date().toISOString(),
+      provider: "openstreetmap",
+      storagePolicy: "Live OpenStreetMap results are displayed transiently for manual verification; no paid API key is required.",
+      attribution: "© OpenStreetMap contributors",
+      results,
+      researchLinks
+    });
+  } catch (error: any) {
+    const status = /required|choose/i.test(error?.message || "") ? 400 : 502;
+    res.status(status).set("Cache-Control", "no-store").json({ error: error.message || "Free OpenStreetMap search failed." });
+  }
+});
+
+app.post("/api/local-prospects/research-links", (req, res) => {
+  const location = String(req.body?.location || "").trim().slice(0, 120);
+  const category = String(req.body?.category || "").trim().slice(0, 100);
+  res.set("Cache-Control", "no-store").json({
+    success: true,
+    researchLinks: buildFreeProspectResearchLinks(location, category)
+  });
+});
+
 app.post("/api/llm/config", (req, res) => {
   const { baseUrl, crawlerTunnelUrl, g14TunnelUrl, model, provider, useSlingshot } = req.body || {};
   if (baseUrl !== undefined) llmConfig.baseUrl = String(baseUrl).trim();
@@ -1668,7 +1705,7 @@ app.post("/api/opportunities/discover", async (req, res) => {
         if (!(isEnabled("mastodon") && budgetOk())) return;
         logTrace(`[Mastodon] Initiating public timeline crawler...`);
         try {
-          scrapedMastodon = await scrapeMastodonStatuses(keyword, targetSector);
+          scrapedMastodon = await scrapeMastodonStatuses(keyword, targetSector, semanticQueries, subrequestBudget);
           logTrace(`[Mastodon] Successfully crawled ${scrapedMastodon.length} statuses.`);
         } catch (e: any) {
           logTrace(`❌ [Mastodon] Crawling failed: ${e.message || e}`);
@@ -1754,6 +1791,12 @@ app.post("/api/opportunities/discover", async (req, res) => {
           const quoraPlat = config.platforms.find((p: any) => p.platformId === "quora");
           if (quoraPlat) {
             const sectorQuoraTopics: Record<string, string[]> = {
+              "Voice Receptionist (Missed Calls & Answering)": ["Small-Businesses", "Customer-Service", "Telephone-Answering-Services"],
+              "Dental, Medical & Vet Front Desk": ["Dentistry", "Medical-Practice-Management", "Veterinary-Medicine"],
+              "Auto Repair, Towing & Locksmiths": ["Auto-Repair", "Small-Businesses"],
+              "Law Firms, CPAs & Clinics (Intake)": ["Law-Firms", "Legal-Practice-Management"],
+              "Salons, Spas & Wellness Booking": ["Hair-Salons", "Small-Businesses"],
+              "Home Service Contractors (HVAC/Plumbing)": ["HVAC", "Plumbing", "Contractors"],
               "Marketing agency": ["Marketing-Agencies", "Digital-Marketing", "Advertising"],
               "Real Estate & Property Management": ["Real-Estate", "Property-Management", "Landlords"],
               "Construction & Subcontracting": ["Construction-Industry", "Contractors", "Home-Improvement"],
@@ -1834,7 +1877,7 @@ app.post("/api/opportunities/discover", async (req, res) => {
 
       const fallbackHN = (isEnabled("hn") && budgetOk()) ? await scrapeHackerNewsComments("", targetSector, fallbackSemanticQueries, subrequestBudget) : [];
       const fallbackGitHub = (isEnabled("github") && budgetOk()) ? await scrapeGitHubIssues("", targetSector, fallbackSemanticQueries, subrequestBudget) : [];
-      const fallbackMastodon = (isEnabled("mastodon") && budgetOk()) ? await scrapeMastodonStatuses("", targetSector) : [];
+      const fallbackMastodon = (isEnabled("mastodon") && budgetOk()) ? await scrapeMastodonStatuses("", targetSector, fallbackSemanticQueries, subrequestBudget) : [];
       const fallbackSE = (isEnabled("stackexchange") && budgetOk()) ? await scrapeStackExchange("", targetSector, fallbackSemanticQueries, subrequestBudget) : [];
 
       const fallbackDiscourse = (isEnabled("discourse") && budgetOk()) ? await (async () => {
@@ -2360,16 +2403,46 @@ const defaultBotConfig = {
       targets: []
     },
     {
+      platformId: "hn",
+      platformName: "Hacker News",
+      isEnabled: false,
+      scanFrequencyMinutes: 60,
+      strategy: "scout",
+      targets: []
+    },
+    {
+      platformId: "stackexchange",
+      platformName: "Stack Exchange (Workplace & Freelancing)",
+      isEnabled: true,
+      scanFrequencyMinutes: 60,
+      strategy: "scout",
+      targets: []
+    },
+    {
+      platformId: "mastodon",
+      platformName: "Mastodon Public Hashtags",
+      isEnabled: true,
+      scanFrequencyMinutes: 60,
+      strategy: "scout",
+      targets: []
+    },
+    {
       platformId: "discourse",
       platformName: "Discourse & Operations Forums",
-      isEnabled: false,
+      isEnabled: true,
       scanFrequencyMinutes: 60,
       strategy: "targeted",
       targets: [
         { id: "discourse-1", name: "Make Operations Automation", urlOrPath: "community.make.com", isEnabled: true },
         { id: "discourse-2", name: "Webflow Agency & Integrations", urlOrPath: "discourse.webflow.com", isEnabled: true },
         { id: "discourse-3", name: "Bubble Custom App Builders", urlOrPath: "forum.bubble.io", isEnabled: true },
-        { id: "discourse-4", name: "UiPath Process Automation", urlOrPath: "forum.uipath.com", isEnabled: true }
+        { id: "discourse-4", name: "UiPath Process Automation", urlOrPath: "forum.uipath.com", isEnabled: true },
+        { id: "discourse-5", name: "n8n Voice & Workflow Automation", urlOrPath: "community.n8n.io", isEnabled: true },
+        { id: "discourse-6", name: "FreePBX Business Phone Systems", urlOrPath: "community.freepbx.org", isEnabled: true },
+        { id: "discourse-7", name: "Asterisk Telephony & Voicemail", urlOrPath: "community.asterisk.org", isEnabled: true },
+        { id: "discourse-8", name: "Square Appointments & Seller Forum", urlOrPath: "developer.squareup.com/forums", isEnabled: true },
+        { id: "discourse-9", name: "SuiteCRM Operations Community", urlOrPath: "community.suitecrm.com", isEnabled: true },
+        { id: "discourse-10", name: "ERPNext / Frappe Business Ops", urlOrPath: "discuss.frappe.io", isEnabled: true }
       ]
     },
     {
@@ -2383,7 +2456,13 @@ const defaultBotConfig = {
         { id: "rss-2", name: "BiggerPockets Property Management", urlOrPath: "https://news.google.com/rss/search?q=site:biggerpockets.com/forums+landlord+OR+tenant+manual+OR+software+when:14d&hl=en-US&gl=US&ceid=US:en", isEnabled: true },
         { id: "rss-3", name: "Shopify & Retail E-commerce", urlOrPath: "https://news.google.com/rss/search?q=site:community.shopify.com+workflow+OR+inventory+OR+shipping+when:14d&hl=en-US&gl=US&ceid=US:en", isEnabled: true },
         { id: "rss-4", name: "Upwork Paying Automation Projects", urlOrPath: "https://news.google.com/rss/search?q=site:upwork.com/freelance-jobs/+\"google+sheets\"+OR+\"automation\"+OR+\"webhook\"+when:7d&hl=en-US&gl=US&ceid=US:en", isEnabled: false },
-        { id: "rss-5", name: "Small Business Trends Feed", urlOrPath: "https://smallbiztrends.com/feed/", isEnabled: true }
+        { id: "rss-5", name: "Small Business Trends Feed", urlOrPath: "https://smallbiztrends.com/feed/", isEnabled: true },
+        { id: "rss-voice-1", name: "Voice Receptionist: Trades Missed Calls & Answering", urlOrPath: "https://news.google.com/rss/search?q=(%22missed+calls%22+OR+%22answering+service%22+OR+%22front+desk%22+OR+%22voicemail%22)+(hvac+OR+plumbing+OR+roofing+OR+contractor+OR+electrical)+when:14d&hl=en-US&gl=US&ceid=US:en", isEnabled: true },
+        { id: "rss-voice-2", name: "Voice Receptionist: Dental, Medical & Vet Front Desk", urlOrPath: "https://news.google.com/rss/search?q=(%22front+desk%22+OR+%22receptionist%22+OR+%22missed+calls%22+OR+%22answering+service%22)+(dental+OR+clinic+OR+veterinary+OR+medspa+OR+chiropractic)+when:14d&hl=en-US&gl=US&ceid=US:en", isEnabled: true },
+        { id: "rss-voice-3", name: "Voice Receptionist: Auto, Towing & Locksmith Calls", urlOrPath: "https://news.google.com/rss/search?q=(%22missed+calls%22+OR+%22answering+service%22+OR+%22after+hours%22+OR+%22receptionist%22)+(auto+repair+OR+towing+OR+locksmith+OR+landscaping+OR+cleaning)+when:14d&hl=en-US&gl=US&ceid=US:en", isEnabled: true },
+        { id: "rss-voice-4", name: "Voice Receptionist: Law & Property Intake Calls", urlOrPath: "https://news.google.com/rss/search?q=(%22intake%22+OR+%22answering+service%22+OR+%22missed+calls%22+OR+%22after+hours%22)+(law+firm+OR+property+management+OR+real+estate)+when:14d&hl=en-US&gl=US&ceid=US:en", isEnabled: true },
+        { id: "rss-voice-5", name: "Trade Forums: HVAC-Talk, ContractorTalk & LawnSite", urlOrPath: "https://news.google.com/rss/search?q=(site:hvac-talk.com+OR+site:contractortalk.com+OR+site:lawnsite.com)+(calls+OR+answering+OR+office+OR+scheduling+OR+customer)+when:14d&hl=en-US&gl=US&ceid=US:en", isEnabled: true },
+        { id: "rss-voice-6", name: "Dentaltown & BiggerPockets Receptionist Pain", urlOrPath: "https://news.google.com/rss/search?q=(site:dentaltown.com+OR+site:biggerpockets.com/forums)+(receptionist+OR+%22front+desk%22+OR+calls+OR+answering+OR+voicemail)+when:14d&hl=en-US&gl=US&ceid=US:en", isEnabled: true }
       ]
     },
     {
@@ -2405,7 +2484,7 @@ const loadBotConfig = () => {
   const config = JSON.parse(data);
   if (config && Array.isArray(config.platforms)) {
     // Drop unsupported or non-authorized sources from stale saved configurations.
-    config.platforms = config.platforms.filter((p: any) => !["hn", "github", "stackexchange", "mastodon", "reddit"].includes(p.platformId));
+    config.platforms = config.platforms.filter((platform: any) => platform.platformId !== "reddit");
 
     // Merge missing default values to self-heal schema
     if (config.schedulerEnabled === undefined) config.schedulerEnabled = defaultBotConfig.schedulerEnabled;
@@ -2434,11 +2513,18 @@ const loadBotConfig = () => {
       }
     }
 
-    // Dynamic self-heal for all platforms
+    // Dynamic self-heal for all platforms and their default targets
     for (const defaultPlat of defaultBotConfig.platforms) {
-      const hasPlat = config.platforms.some((p: any) => p.platformId === defaultPlat.platformId);
-      if (!hasPlat) {
+      const existingPlat = config.platforms.find((p: any) => p.platformId === defaultPlat.platformId);
+      if (!existingPlat) {
         config.platforms.push(defaultPlat);
+      } else if (Array.isArray(defaultPlat.targets) && defaultPlat.targets.length > 0) {
+        existingPlat.targets = Array.isArray(existingPlat.targets) ? existingPlat.targets : [];
+        for (const defaultTarget of defaultPlat.targets) {
+          if (!existingPlat.targets.some((t: any) => t.id === defaultTarget.id || t.urlOrPath === defaultTarget.urlOrPath)) {
+            existingPlat.targets.push(defaultTarget);
+          }
+        }
       }
     }
 

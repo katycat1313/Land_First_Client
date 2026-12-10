@@ -4,8 +4,8 @@ Land First Client is a founder-operated lead discovery and sales-assist applicat
 
 ## What the app currently does
 
-- Searches configured public RSS, Discourse, and Google News-indexed sources. It does not search private Facebook or LinkedIn content and does not use a Reddit commercial data feed.
-- Can query Google Places when a server-side key is configured. Those results are transient and should be checked in Google Maps before acting.
+- Searches configured public RSS, Discourse (`n8n`, `FreePBX`, `Asterisk`, `Square`, `SuiteCRM`, `ERPNext`, `Make`, `Webflow`, `Bubble`, `UiPath`), Stack Exchange (`workplace` / `freelancing`), Mastodon public hashtags, and Google News-indexed sources (including Voice Receptionist missed-call, answering-service, and front-desk feeds). It does not search private Facebook or LinkedIn content and does not use a Reddit commercial data feed.
+- Includes a 100% free OpenStreetMap (Nominatim) local business lookup (`HVAC`, `plumbing`, `dental`, `vet`, `auto repair`, `towing`, `locksmith`, `salon`, `law office`, etc.) with phone numbers, websites, opening hours, and free research shortcuts (receptionist job listings, Chamber of Commerce, BBB). Can also query Google Places when a server-side key is configured. Those results are transient and should be verified before acting.
 - Stores opportunity and conversation data through configured Supabase services; local development may use file-backed fallback data.
 - Uses AI to summarize source material and prepare drafts. Lead scores are triage heuristics, not verified buyer intent, business facts, or conversion predictions.
 - Supports PAC text and optional Deepgram Voice Agent conversations. A short-lived Deepgram token is minted server-side; do not put an administrator key in a `VITE_` variable or browser code. Wade uses the `flux-wade-en` voice model.

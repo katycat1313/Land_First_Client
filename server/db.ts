@@ -209,16 +209,38 @@ export const defaultBotConfig = {
       targets: []
     },
     {
+      platformId: "stackexchange",
+      platformName: "Stack Exchange (Workplace & Freelancing)",
+      isEnabled: true,
+      scanFrequencyMinutes: 60,
+      strategy: "scout",
+      targets: []
+    },
+    {
+      platformId: "mastodon",
+      platformName: "Mastodon Public Hashtags",
+      isEnabled: true,
+      scanFrequencyMinutes: 60,
+      strategy: "scout",
+      targets: []
+    },
+    {
       platformId: "discourse",
       platformName: "Discourse & Operations Forums",
-      isEnabled: false,
+      isEnabled: true,
       scanFrequencyMinutes: 60,
       strategy: "targeted",
       targets: [
         { id: "discourse-1", name: "Make Operations Automation", urlOrPath: "community.make.com", isEnabled: true },
         { id: "discourse-2", name: "Webflow Agency & Integrations", urlOrPath: "discourse.webflow.com", isEnabled: true },
         { id: "discourse-3", name: "Bubble Custom App Builders", urlOrPath: "forum.bubble.io", isEnabled: true },
-        { id: "discourse-4", name: "UiPath Process Automation", urlOrPath: "forum.uipath.com", isEnabled: true }
+        { id: "discourse-4", name: "UiPath Process Automation", urlOrPath: "forum.uipath.com", isEnabled: true },
+        { id: "discourse-5", name: "n8n Voice & Workflow Automation", urlOrPath: "community.n8n.io", isEnabled: true },
+        { id: "discourse-6", name: "FreePBX Business Phone Systems", urlOrPath: "community.freepbx.org", isEnabled: true },
+        { id: "discourse-7", name: "Asterisk Telephony & Voicemail", urlOrPath: "community.asterisk.org", isEnabled: true },
+        { id: "discourse-8", name: "Square Appointments & Seller Forum", urlOrPath: "developer.squareup.com/forums", isEnabled: true },
+        { id: "discourse-9", name: "SuiteCRM Operations Community", urlOrPath: "community.suitecrm.com", isEnabled: true },
+        { id: "discourse-10", name: "ERPNext / Frappe Business Ops", urlOrPath: "discuss.frappe.io", isEnabled: true }
       ]
     },
     {
@@ -231,7 +253,13 @@ export const defaultBotConfig = {
         { id: "rss-1", name: "ContractorTalk Trade Forums", urlOrPath: "https://news.google.com/rss/search?q=site:contractortalk.com+estimating+OR+spreadsheet+OR+software+when:14d&hl=en-US&gl=US&ceid=US:en", isEnabled: true },
         { id: "rss-2", name: "BiggerPockets Property Management", urlOrPath: "https://news.google.com/rss/search?q=site:biggerpockets.com/forums+landlord+OR+tenant+manual+OR+software+when:14d&hl=en-US&gl=US&ceid=US:en", isEnabled: true },
         { id: "rss-3", name: "Shopify & Retail E-commerce", urlOrPath: "https://news.google.com/rss/search?q=site:community.shopify.com+workflow+OR+inventory+OR+shipping+when:14d&hl=en-US&gl=US&ceid=US:en", isEnabled: true },
-        { id: "rss-4", name: "Small Business Trends Feed", urlOrPath: "https://smallbiztrends.com/feed/", isEnabled: true }
+        { id: "rss-4", name: "Small Business Trends Feed", urlOrPath: "https://smallbiztrends.com/feed/", isEnabled: true },
+        { id: "rss-voice-1", name: "Voice Receptionist: Trades Missed Calls & Answering", urlOrPath: "https://news.google.com/rss/search?q=(%22missed+calls%22+OR+%22answering+service%22+OR+%22front+desk%22+OR+%22voicemail%22)+(hvac+OR+plumbing+OR+roofing+OR+contractor+OR+electrical)+when:14d&hl=en-US&gl=US&ceid=US:en", isEnabled: true },
+        { id: "rss-voice-2", name: "Voice Receptionist: Dental, Medical & Vet Front Desk", urlOrPath: "https://news.google.com/rss/search?q=(%22front+desk%22+OR+%22receptionist%22+OR+%22missed+calls%22+OR+%22answering+service%22)+(dental+OR+clinic+OR+veterinary+OR+medspa+OR+chiropractic)+when:14d&hl=en-US&gl=US&ceid=US:en", isEnabled: true },
+        { id: "rss-voice-3", name: "Voice Receptionist: Auto, Towing & Locksmith Calls", urlOrPath: "https://news.google.com/rss/search?q=(%22missed+calls%22+OR+%22answering+service%22+OR+%22after+hours%22+OR+%22receptionist%22)+(auto+repair+OR+towing+OR+locksmith+OR+landscaping+OR+cleaning)+when:14d&hl=en-US&gl=US&ceid=US:en", isEnabled: true },
+        { id: "rss-voice-4", name: "Voice Receptionist: Law & Property Intake Calls", urlOrPath: "https://news.google.com/rss/search?q=(%22intake%22+OR+%22answering+service%22+OR+%22missed+calls%22+OR+%22after+hours%22)+(law+firm+OR+property+management+OR+real+estate)+when:14d&hl=en-US&gl=US&ceid=US:en", isEnabled: true },
+        { id: "rss-voice-5", name: "Trade Forums: HVAC-Talk, ContractorTalk & LawnSite", urlOrPath: "https://news.google.com/rss/search?q=(site:hvac-talk.com+OR+site:contractortalk.com+OR+site:lawnsite.com)+(calls+OR+answering+OR+office+OR+scheduling+OR+customer)+when:14d&hl=en-US&gl=US&ceid=US:en", isEnabled: true },
+        { id: "rss-voice-6", name: "Dentaltown & BiggerPockets Receptionist Pain", urlOrPath: "https://news.google.com/rss/search?q=(site:dentaltown.com+OR+site:biggerpockets.com/forums)+(receptionist+OR+%22front+desk%22+OR+calls+OR+answering+OR+voicemail)+when:14d&hl=en-US&gl=US&ceid=US:en", isEnabled: true }
       ]
     },
     {

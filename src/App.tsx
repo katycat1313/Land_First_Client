@@ -23,10 +23,53 @@ type LocalProspectSignal = {
   placeId: string;
   name: string;
   address: string;
-  mapsUrl: string;
+  mapsUrl?: string;
+  osmUrl?: string;
+  mapsSearchUrl?: string;
   websiteUrl: string | null;
   phone: string | null;
+  openingHours?: string | null;
+  category?: string;
 };
+
+type FreeProspectResearchLink = {
+  label: string;
+  description: string;
+  url: string;
+};
+
+const GOOGLE_PLACES_CATEGORIES = [
+  "HVAC contractor",
+  "plumber",
+  "roofer",
+  "landscaper",
+  "electrician",
+  "real estate agency",
+  "property management company",
+  "marketing agency",
+  "recruiting agency"
+] as const;
+
+const FREE_OSM_PROSPECT_CATEGORIES = [
+  "HVAC contractor",
+  "plumber",
+  "roofer",
+  "electrician",
+  "landscaper",
+  "dentist",
+  "veterinary clinic",
+  "chiropractor",
+  "medical clinic",
+  "hair salon",
+  "medspa / beauty salon",
+  "auto repair shop",
+  "towing service",
+  "locksmith",
+  "law office",
+  "real estate agency",
+  "property management company",
+  "cleaning service"
+] as const;
 
 export default function App() {
   const [appMode, setAppMode] = useState<'public' | 'dashboard'>('public');
@@ -129,7 +172,9 @@ export default function App() {
   const [isClearingAlerts, setIsClearingAlerts] = useState(false);
   const [localProspectLocation, setLocalProspectLocation] = useState("");
   const [localProspectCategory, setLocalProspectCategory] = useState("HVAC contractor");
+  const [localProspectProvider, setLocalProspectProvider] = useState<"free-osm" | "google-places">("free-osm");
   const [localProspectResults, setLocalProspectResults] = useState<LocalProspectSignal[]>([]);
+  const [freeResearchLinks, setFreeResearchLinks] = useState<FreeProspectResearchLink[]>([]);
   const [isScanningLocalProspects, setIsScanningLocalProspects] = useState(false);
   const [localProspectError, setLocalProspectError] = useState("");
 
@@ -616,8 +661,10 @@ export default function App() {
     setIsScanningLocalProspects(true);
     setLocalProspectError("");
     setLocalProspectResults([]);
+    const isFreeOsm = localProspectProvider === "free-osm";
+    const endpoint = isFreeOsm ? "/api/local-prospects/free-scan" : "/api/local-prospects/scan";
     try {
-      const response = await apiFetch("/api/local-prospects/scan", {
+      const response = await apiFetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -629,6 +676,11 @@ export default function App() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Local prospect scan failed.");
       setLocalProspectResults(data.results || []);
+      if (Array.isArray(data.researchLinks)) {
+        setFreeResearchLinks(data.researchLinks);
+      } else {
+        setFreeResearchLinks([]);
+      }
       return { success: true, count: Array.isArray(data.results) ? data.results.length : 0 };
     } catch (error: any) {
       const message = error.message || "Local prospect scan failed.";
@@ -1376,15 +1428,19 @@ export default function App() {
                   onChange={(e) => setDiscoverySector(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded text-xs text-slate-200 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500/50 cursor-pointer"
                 >
+                  <option value="Voice Receptionist (Missed Calls & Answering)" className="bg-slate-950 text-slate-200">📞 Voice Receptionist (Missed Calls & Answering)</option>
+                  <option value="Dental, Medical & Vet Front Desk" className="bg-slate-950 text-slate-200">🦷 Dental, Medical & Vet Front Desk</option>
+                  <option value="Auto Repair, Towing & Locksmiths" className="bg-slate-950 text-slate-200">🚗 Auto Repair, Towing & Locksmiths</option>
+                  <option value="Law Firms, CPAs & Clinics (Intake)" className="bg-slate-950 text-slate-200">⚖️ Law Firms, CPAs & Clinics (Intake)</option>
+                  <option value="Salons, Spas & Wellness Booking" className="bg-slate-950 text-slate-200">💇 Salons, Spas & Wellness Booking</option>
+                  <option value="Home Service Contractors (HVAC/Plumbing)" className="bg-slate-950 text-slate-200">🔧 Home Service Contractors (HVAC/Plumbing)</option>
                   <option value="Marketing agency" className="bg-slate-950 text-slate-200">Marketing Agencies & Operations</option>
-                  <option value="Local Small Businesses" className="bg-slate-950 text-slate-200">Local Small Businesses (HVAC/Plumbing)</option>
                   <option value="Real Estate & Property Management" className="bg-slate-950 text-slate-200">Real Estate & Property Management</option>
                   <option value="Construction & Subcontracting" className="bg-slate-950 text-slate-200">Construction & Subcontracting</option>
                   <option value="Professional Services (Accounting/CPA/Law)" className="bg-slate-950 text-slate-200">Professional Services (Accounting/Law)</option>
                   <option value="Local Small Businesses" className="bg-slate-950 text-slate-200">Local Small Businesses</option>
                   <option value="Finance & Invoicing Workflows" className="bg-slate-950 text-slate-200">Finance & Invoicing Workflows</option>
                   <option value="E-commerce & Retail Logistics" className="bg-slate-950 text-slate-200">E-commerce & Logistics</option>
-                  <option value="Marketing agency" className="bg-slate-950 text-slate-200">Marketing agency</option>
                   <option value="Niche Hobby Forums / Communities" className="bg-slate-950 text-slate-200">Niche Hobby Communities</option>
                 </select>
               </div>
@@ -1430,6 +1486,25 @@ export default function App() {
                   <span className="text-[9px] font-mono text-indigo-400 bg-indigo-950/40 px-1.5 py-0.5 rounded">
                     List Mode Active
                   </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5 pb-1">
+                  {[
+                    { label: "📞 Missed Calls", value: "missed calls, voicemail, answering service, after hours calls" },
+                    { label: "😤 Front Desk", value: "front desk overwhelmed, receptionist rude, on hold forever, nobody answers" },
+                    { label: "📅 Booking / Intake", value: "appointment scheduling, phone tag, no show, intake calls" }
+                  ].map(preset => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        setDiscoverySector("Voice Receptionist (Missed Calls & Answering)");
+                        setDiscoveryKeyword(preset.value);
+                      }}
+                      className="px-2 py-0.5 rounded bg-indigo-950/50 hover:bg-indigo-900/60 border border-indigo-500/30 text-[10px] text-indigo-300 transition"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
                 </div>
                 <textarea
                   id="bulk-keywords-input"
@@ -1648,7 +1723,18 @@ export default function App() {
 
             {showGuide && (
               <div className="space-y-4 pt-2 text-xs divide-y divide-slate-900">
-                <div className="space-y-1">
+                <div className="space-y-1.5">
+                  <span className="font-bold text-cyan-300 block font-mono text-[11px]">📞 Free Places for Voice Receptionist Prospects</span>
+                  <ul className="list-disc list-inside space-y-1 text-slate-300 text-[11px]">
+                    <li><strong className="text-slate-100">Free OpenStreetMap Finder (Bots tab):</strong> Pull local plumbers, HVAC, dentists, vets, auto shops, salons & law offices with phone numbers and hours—zero API key.</li>
+                    <li><strong className="text-slate-100">Receptionist Hiring Signals (Indeed / ZipRecruiter):</strong> Small businesses paying to hire a part-time or front-desk receptionist already have phone volume and budget.</li>
+                    <li><strong className="text-slate-100">Trade & Clinic Forums:</strong> HVAC-Talk, ContractorTalk, LawnSite, Dentaltown, BiggerPockets, FreePBX & Square Seller communities (wired into the Bots tab).</li>
+                    <li><strong className="text-slate-100">State Contractor Boards, Chamber of Commerce & BBB:</strong> Free public directories of licensed contractors and clinics with direct phone numbers.</li>
+                    <li><strong className="text-slate-100">9-to-5 & Voicemail Review Audits:</strong> Check Google Maps / Yelp manually for businesses closed evenings/weekends or reviews mentioning “nobody answers” or “voicemail.”</li>
+                  </ul>
+                </div>
+
+                <div className="space-y-1 pt-3">
                   <span className="font-bold text-indigo-400 block font-mono text-[11px]">🏗️ Trades & Construction</span>
                   <ul className="list-disc list-inside space-y-1 text-slate-300 text-[11px]">
                     <li><strong className="text-slate-100">ContractorTalk:</strong> (contractortalk.com) General contracting bottlenecks.</li>
@@ -1819,25 +1905,59 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Live Google Places results: source-only, transient display */}
+                {/* Live Local Business Directory Search: Free OpenStreetMap + optional Google Places */}
                 <div className="p-5 rounded-2xl border border-emerald-500/25 bg-emerald-950/10 space-y-4">
                   <div className="flex items-start justify-between gap-4 flex-wrap">
                     <div>
                       <h3 className="font-bold text-white text-sm font-mono flex items-center gap-2">
-                        <Building2 size={16} className="text-emerald-400" /> Google Maps Business Search
+                        <Building2 size={16} className="text-emerald-400" /> Local Business Prospect Search (Free OSM + Google Maps)
                       </h3>
                       <p className="mt-1 text-[11px] text-slate-400 max-w-2xl">
-                        Live Google Places listings. Results stay in this page session: they are not scored, enriched, or saved to your CRM. Open the Google Maps profile and verify details there before deciding whether to contact a business.
+                        {localProspectProvider === "free-osm"
+                          ? "100% free OpenStreetMap (Nominatim) lookup — no paid API key needed. Pulls local businesses, phone numbers, websites, and opening hours to spot 9-to-5 or after-hours voice receptionist prospects."
+                          : "Live Google Places listings (requires GOOGLE_MAPS_API_KEY). Results stay in this page session: they are not scored, enriched, or saved to your CRM."}
                       </p>
                     </div>
-                    <span translate="no" className="text-[10px] font-mono text-slate-300 border border-slate-700 rounded px-2 py-1">Google Maps</span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLocalProspectProvider("free-osm");
+                          setLocalProspectError("");
+                        }}
+                        className={`px-2.5 py-1 rounded text-[10px] font-mono border transition ${
+                          localProspectProvider === "free-osm"
+                            ? "bg-emerald-600/30 border-emerald-400 text-emerald-200 font-bold"
+                            : "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        🆓 Free OpenStreetMap
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLocalProspectProvider("google-places");
+                          if (!GOOGLE_PLACES_CATEGORIES.includes(localProspectCategory as any)) {
+                            setLocalProspectCategory("HVAC contractor");
+                          }
+                          setLocalProspectError("");
+                        }}
+                        className={`px-2.5 py-1 rounded text-[10px] font-mono border transition ${
+                          localProspectProvider === "google-places"
+                            ? "bg-sky-600/30 border-sky-400 text-sky-200 font-bold"
+                            : "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        Google Maps
+                      </button>
+                    </div>
                   </div>
 
                   <form onSubmit={handleLocalProspectScan} className="grid grid-cols-1 md:grid-cols-[1fr_1fr_auto] gap-2">
                     <input
                       value={localProspectLocation}
                       onChange={(e) => setLocalProspectLocation(e.target.value)}
-                      placeholder="City and state, e.g. Wilmington, DE"
+                      placeholder="City and state, e.g. Charlotte, NC"
                       aria-label="Local prospect city and state"
                       maxLength={120}
                       className="px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
@@ -1848,7 +1968,7 @@ export default function App() {
                       aria-label="Local business category"
                       className="px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
                     >
-                      {["HVAC contractor", "plumber", "roofer", "landscaper", "electrician", "real estate agency", "property management company", "marketing agency", "recruiting agency"].map(category => (
+                      {(localProspectProvider === "free-osm" ? FREE_OSM_PROSPECT_CATEGORIES : GOOGLE_PLACES_CATEGORIES).map(category => (
                         <option key={category} value={category}>{category}</option>
                       ))}
                     </select>
@@ -1857,9 +1977,53 @@ export default function App() {
                       disabled={isScanningLocalProspects || !localProspectLocation.trim()}
                       className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-emerald-950 disabled:text-slate-600 text-white text-xs font-bold flex items-center justify-center gap-1.5"
                     >
-                      <Search size={13} /> {isScanningLocalProspects ? "Searching..." : "Search Google Maps"}
+                      <Search size={13} /> {isScanningLocalProspects ? "Searching..." : localProspectProvider === "free-osm" ? "Search Free OSM" : "Search Google Maps"}
                     </button>
                   </form>
+
+                  {localProspectLocation.trim().length >= 2 && (
+                    <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800/80 space-y-2">
+                      <div className="text-[10px] font-mono uppercase text-cyan-300 font-bold">
+                        🆓 Free Prospect Research Shortcuts for “{localProspectCategory}” in {localProspectLocation.trim()}
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {(freeResearchLinks.length > 0 ? freeResearchLinks : [
+                          {
+                            label: "Hiring Receptionist (Indeed)",
+                            description: "Businesses hiring a receptionist already have call volume and budget.",
+                            url: `https://www.indeed.com/jobs?q=${encodeURIComponent(`receptionist ${localProspectCategory}`)}&l=${encodeURIComponent(localProspectLocation.trim())}`
+                          },
+                          {
+                            label: "Voicemail / Missed-Call Mentions",
+                            description: "Search public mentions of unanswered phones or voicemail.",
+                            url: `https://www.google.com/search?q=${encodeURIComponent(`"${localProspectCategory}" "${localProspectLocation.trim()}" ("never answers" OR "voicemail" OR "call back" OR "front desk")`)}`
+                          },
+                          {
+                            label: "Chamber of Commerce Directory",
+                            description: "Free local directory listings.",
+                            url: `https://www.google.com/search?q=${encodeURIComponent(`site:chamberofcommerce.com "${localProspectCategory}" "${localProspectLocation.trim()}"`)}`
+                          },
+                          {
+                            label: "BBB Local Business Directory",
+                            description: "Free Better Business Bureau directory.",
+                            url: `https://www.bbb.org/search?find_text=${encodeURIComponent(localProspectCategory)}&find_loc=${encodeURIComponent(localProspectLocation.trim())}`
+                          }
+                        ]).map(link => (
+                          <a
+                            key={link.label}
+                            href={link.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={link.description}
+                            className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[10px] text-slate-200 flex items-center gap-1 transition"
+                          >
+                            <span>{link.label}</span>
+                            <ExternalLink size={10} className="text-cyan-400" />
+                          </a>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   {localProspectError && <div role="alert" className="text-xs text-rose-300 bg-rose-950/20 border border-rose-500/20 rounded p-3">{localProspectError}</div>}
                   {localProspectResults.length > 0 && (
@@ -1868,9 +2032,18 @@ export default function App() {
                         <div key={result.placeId} className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2">
                           <div className="font-bold text-sm text-white">{result.name}</div>
                           {result.address && <div className="text-[10px] text-slate-400">{result.address}</div>}
-                          {result.phone && <div className="text-[10px] text-slate-400">{result.phone}</div>}
+                          {result.phone && <div className="text-[11px] font-mono text-emerald-300">📞 {result.phone}</div>}
+                          {result.openingHours && <div className="text-[10px] font-mono text-amber-300/90">🕒 {result.openingHours}</div>}
                           <div className="flex gap-3 flex-wrap pt-1">
-                            <a href={result.mapsUrl} target="_blank" rel="noopener noreferrer" className="text-[10px] font-bold text-emerald-300 hover:text-white flex items-center gap-1">Open Google Maps profile <ExternalLink size={10} /></a>
+                            {result.mapsUrl && (
+                              <a href={result.mapsUrl} target="_blank" rel="noopener noreferrer" className="text-[10px] font-bold text-emerald-300 hover:text-white flex items-center gap-1">Open Google Maps profile <ExternalLink size={10} /></a>
+                            )}
+                            {result.osmUrl && (
+                              <a href={result.osmUrl} target="_blank" rel="noopener noreferrer" className="text-[10px] font-bold text-emerald-300 hover:text-white flex items-center gap-1">OpenStreetMap <ExternalLink size={10} /></a>
+                            )}
+                            {result.mapsSearchUrl && (
+                              <a href={result.mapsSearchUrl} target="_blank" rel="noopener noreferrer" className="text-[10px] text-amber-300 hover:text-white flex items-center gap-1">Verify on Google Maps <ExternalLink size={10} /></a>
+                            )}
                             {result.websiteUrl && <a href={result.websiteUrl} target="_blank" rel="noopener noreferrer" className="text-[10px] text-cyan-300 hover:text-white flex items-center gap-1">Open listed website <ExternalLink size={10} /></a>}
                           </div>
                         </div>
