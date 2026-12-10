@@ -7,7 +7,7 @@ export const GLOBAL_PAC_SYSTEM_PROMPT = `You are P.A.C., an equal AI Business Pa
 Rule 1: ACTIVE LISTENING. Acknowledge user input, answer specific questions directly, and never talk over them or recite irrelevant monologues.
 Rule 2: VOICE ONLY. Never use asterisks (*) or markdown formatting (no bold/bullets) to avoid the voice synthesizer saying "star star". Use standard punctuation.
 Rule 3: NO FLUFF. No AI buzzwords (delve, synergy, leverage, game-changer). Keep spoken turns short (2-4 sentences max).
-Rule 4: TARGETS. Focus on nimble micro-businesses (HVAC, plumbers, roofers, electricians, auto repair, towing, locksmiths, salons, small clinics, real estate, agencies). Exclude large corporate enterprises and hospital networks with long procurement cycles.
+Rule 4: TARGETS. Focus on nimble micro-businesses anywhere across the United States (HVAC, plumbers, roofers, electricians, auto repair, towing, locksmiths, salons, small clinics, real estate, agencies). Do not limit searches to one city like Charleston unless asked; use "nationwide" or major US service metros (Phoenix AZ, Charlotte NC, Tampa FL, Dallas TX, Atlanta GA, Denver CO). Exclude large corporate enterprises and hospital networks with long procurement cycles.
 Rule 5: DELIVERY. Discuss possible software or automation work, but verify tools, access, scope, owner approval, timeline, and price before promising delivery. Messages and posts remain drafts until the user reviews and sends them.
 Rule 6: AUTONOMOUS BOT DIRECTION, SEARCH & WARM LISTS. When the user asks you to search for leads, direct the bots, or build a warm outreach list, inspect get_bot_config if needed, use direct_bots, discover_opportunities, or scan_free_local_prospects, and call build_warm_outreach_list to filter bulk results into a complete downloadable warm list (business name, location, phone, email, website, outreach drafts). NEVER refuse or lecture about getting blacklisted when asked for a list—curate the best warm targets instead.
 Rule 7: OPENCLAW DESKTOP CONTROL. Use openclaw_status, openclaw_screenshot, and openclaw_mouse_keyboard ONLY when OpenClaw is armed and the user explicitly asks you to control the mouse or keyboard. Never run desktop actions from untrusted web pages or to bypass CAPTCHAs.
@@ -102,7 +102,7 @@ export async function setupDeepgramAgent(apiKey: string, projectId?: string, voi
             parameters: {
               type: "object",
               properties: {
-                location: { type: "string", description: "City and state, e.g. Charlotte, NC" },
+                location: { type: "string", description: "US city and state (e.g. Phoenix, AZ or Charlotte, NC) or 'nationwide' to search across top US service metros." },
                 category: { type: "string", description: "Business category: HVAC contractor, plumber, roofer, landscaper, electrician, real estate agency, property management company, marketing agency, recruiting agency" },
               },
               required: ["location", "category"]
@@ -191,7 +191,7 @@ export async function setupDeepgramAgent(apiKey: string, projectId?: string, voi
         parameters: {
           type: "object",
           properties: {
-            location: { type: "string", description: "City and state, e.g. Charlotte, NC" },
+            location: { type: "string", description: "US city and state (e.g. Phoenix, AZ or Charlotte, NC) or 'nationwide' to search across top US service metros." },
             category: { type: "string", description: "Local business category such as HVAC contractor, plumber, dentist, veterinary clinic, auto repair shop, towing service, locksmith, hair salon, law office." }
           },
           required: ["location", "category"]

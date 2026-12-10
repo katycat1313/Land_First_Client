@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   FREE_LOCAL_PROSPECT_CATEGORIES,
   buildFreeProspectResearchLinks,
+  resolveFreeProspectLocations,
   scanFreeLocalProspects
 } from "../server/freeLocalProspects";
 import {
@@ -26,6 +27,10 @@ describe("Free Voice Receptionist Prospect Channels", () => {
     assert.ok(FREE_LOCAL_PROSPECT_CATEGORIES.includes("dentist"));
     assert.ok(FREE_LOCAL_PROSPECT_CATEGORIES.includes("auto repair shop"));
     assert.ok(FREE_LOCAL_PROSPECT_CATEGORIES.includes("HVAC contractor"));
+
+    const nationwideMetros = resolveFreeProspectLocations("anywhere in the US");
+    assert.equal(nationwideMetros.length, 3);
+    assert.ok(nationwideMetros.every(m => /,\s*[A-Z]{2}$/.test(m)));
 
     const links = buildFreeProspectResearchLinks("Charlotte, NC", "plumber");
     assert.equal(links.length, 4);

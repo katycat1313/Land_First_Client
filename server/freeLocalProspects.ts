@@ -108,29 +108,48 @@ function normalizeUrl(raw: unknown): string | null {
   return null;
 }
 
-export async function scanFreeLocalProspects(input: {
-  location: string;
+export const US_NATIONWIDE_METROS = [
+  "Phoenix, AZ",
+  "Charlotte, NC",
+  "Tampa, FL",
+  "Dallas, TX",
+  "Atlanta, GA",
+  "Denver, CO",
+  "Austin, TX",
+  "Nashville, TN"
+] as const;
+
+const NATIONWIDE_US_LOCATION_REGEX = /^(?:us|usa|u\.s\.?|united states|nationwide|national|all states|anywhere(?:\s+in\s+(?:the\s+)?(?:us|usa|u\.s\.?|united states))?)$/i;
+
+export function resolveFreeProspectLocations(location: string): string[] {
+  const trimmed = String(location || "").trim().slice(0, 120);
+  if (!trimmed) return [];
+  if (NATIONWIDE_US_LOCATION_REGEX.test(trimmed)) {
+    const startIdx = new Date().getMinutes() % US_NATIONWIDE_METROS.length;
+    return [
+      US_NATIONWIDE_METROS[startIdx],
+      US_NATIONWIDE_METROS[(startIdx + 2) % US_NATIONWIDE_METROS.length],
+      US_NATIONWIDE_METROS[(startIdx + 4) % US_NATIONWIDE_METROS.length]
+    ];
+  }
+  return [trimmed];
+}
+
+async function fetchNominatimAreaProspects(params: {
+  area: string;
   category: string;
-  maxResults?: number;
-}): Promise<{ results: FreeLocalProspect[]; researchLinks: FreeProspectResearchLink[] }> {
-  const location = String(input.location || "").trim().slice(0, 120);
-  const category = String(input.category || "").trim();
-  if (location.length < 2) {
-    throw new Error("A city, state, or service area is required.");
-  }
-  if (!FREE_LOCAL_PROSPECT_CATEGORIES.includes(category as FreeLocalProspectCategory)) {
-    throw new Error("Choose an approved local business category.");
-  }
-
-  const requested = Number(input.maxResults);
-  const maxResults = Number.isFinite(requested) ? Math.max(1, Math.min(25, Math.trunc(requested))) : 15;
-  const terms = CATEGORY_QUERY_TERMS[category as FreeLocalProspectCategory] || [category];
-
+  terms: string[];
+  maxResults: number;
+  results: FreeLocalProspect[];
+  seenIds: Set<string>;
+  seenNames: Set<string>;
+}) {
+  const { area, category, terms, maxResults, results, seenIds, seenNames } = params;
   // Resolve city viewbox first so searches stay anchored around the requested service area
   let viewbox = "";
   try {
     const geoParams = new URLSearchParams({
-      q: location,
+      q: area,
       format: "jsonv2",
       limit: "1"
     });
@@ -150,22 +169,18 @@ export async function scanFreeLocalProspects(input: {
     // Proceed with direct location-qualified query if area lookup times out
   }
 
-  const results: FreeLocalProspect[] = [];
-  const seenIds = new Set<string>();
-  const seenNames = new Set<string>();
-
   const attempts: Array<{ q: string; bounded: boolean }> = [];
   for (const term of terms) {
     if (viewbox) {
       attempts.push({ q: term, bounded: true });
     }
-    attempts.push({ q: `${term} ${location}`, bounded: false });
+    attempts.push({ q: `${term} ${area}`, bounded: false });
   }
 
   for (const attempt of attempts) {
     if (results.length >= maxResults) break;
 
-    const params = new URLSearchParams({
+    const queryParams = new URLSearchParams({
       q: attempt.q,
       format: "jsonv2",
       extratags: "1",
@@ -173,11 +188,11 @@ export async function scanFreeLocalProspects(input: {
       limit: String(Math.min(25, maxResults + 5))
     });
     if (viewbox) {
-      params.set("viewbox", viewbox);
-      if (attempt.bounded) params.set("bounded", "1");
+      queryParams.set("viewbox", viewbox);
+      if (attempt.bounded) queryParams.set("bounded", "1");
     }
 
-    const response = await fetch(`${NOMINATIM_ENDPOINT}?${params}`, {
+    const response = await fetch(`${NOMINATIM_ENDPOINT}?${queryParams}`, {
       headers: { "Accept": "application/json", "User-Agent": OSM_USER_AGENT },
       signal: AbortSignal.timeout(12_000)
     });
@@ -223,16 +238,53 @@ export async function scanFreeLocalProspects(input: {
         category,
         address,
         osmUrl: `https://www.openstreetmap.org/${encodeURIComponent(osmType)}/${encodeURIComponent(osmId)}`,
-        mapsSearchUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${name} ${address || location}`)}`,
+        mapsSearchUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${name} ${address || area}`)}`,
         websiteUrl,
         phone,
         openingHours
       });
     }
   }
+}
+
+export async function scanFreeLocalProspects(input: {
+  location: string;
+  category: string;
+  maxResults?: number;
+}): Promise<{ results: FreeLocalProspect[]; researchLinks: FreeProspectResearchLink[] }> {
+  const location = String(input.location || "").trim().slice(0, 120);
+  const category = String(input.category || "").trim();
+  if (location.length < 2) {
+    throw new Error("A city, state, or service area is required.");
+  }
+  if (!FREE_LOCAL_PROSPECT_CATEGORIES.includes(category as FreeLocalProspectCategory)) {
+    throw new Error("Choose an approved local business category.");
+  }
+
+  const requested = Number(input.maxResults);
+  const maxResults = Number.isFinite(requested) ? Math.max(1, Math.min(25, Math.trunc(requested))) : 15;
+  const terms = CATEGORY_QUERY_TERMS[category as FreeLocalProspectCategory] || [category];
+  const areas = resolveFreeProspectLocations(location);
+
+  const results: FreeLocalProspect[] = [];
+  const seenIds = new Set<string>();
+  const seenNames = new Set<string>();
+
+  for (const area of areas) {
+    if (results.length >= maxResults) break;
+    await fetchNominatimAreaProspects({
+      area,
+      category,
+      terms,
+      maxResults,
+      results,
+      seenIds,
+      seenNames
+    });
+  }
 
   return {
     results,
-    researchLinks: buildFreeProspectResearchLinks(location, category)
+    researchLinks: buildFreeProspectResearchLinks(areas[0] || location, category)
   };
 }
