@@ -1240,15 +1240,22 @@ export default function App() {
   };
 
   if (appMode === "public") {
+    const isBlogSubdomain =
+      typeof window !== "undefined" &&
+      window.location.hostname.toLowerCase().startsWith("blog.");
     if (publicPath === "/privacy") return <PublicLegalView page="privacy" />;
     if (publicPath === "/terms") return <PublicLegalView page="terms" />;
-    if (publicPath === "/blog" || publicPath.startsWith("/blog/")) {
-      const slug = publicPath.startsWith("/blog/")
-        ? publicPath.slice("/blog/".length).split("/")[0] || null
-        : null;
+    if (isBlogSubdomain || publicPath === "/blog" || publicPath.startsWith("/blog/")) {
+      let slug: string | null = null;
+      if (publicPath.startsWith("/blog/")) {
+        slug = publicPath.slice("/blog/".length).split("/")[0] || null;
+      } else if (isBlogSubdomain && publicPath !== "/" && publicPath !== "/blog") {
+        slug = publicPath.replace(/^\/+/, "").split("/")[0] || null;
+      }
       return (
         <PublicBlogView
           slug={slug}
+          isSubdomain={isBlogSubdomain}
           onNavigate={navigatePublic}
           onOpenFounderLogin={() => {
             setAppMode("dashboard");

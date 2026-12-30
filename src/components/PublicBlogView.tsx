@@ -20,6 +20,7 @@ import {
 
 interface PublicBlogViewProps {
   slug: string | null;
+  isSubdomain?: boolean;
   onNavigate: (path: string) => void;
   onOpenFounderLogin: () => void;
   isUnlocked: boolean;
@@ -265,10 +266,12 @@ function ArticleMarkdown({ content }: { content: string }) {
 function ArticleSidebar({
   activeSlug,
   articles,
+  blogHref,
   onNavigate,
 }: {
   activeSlug?: string;
   articles: BlogArticle[];
+  blogHref: (slug?: string) => string;
   onNavigate: (path: string) => void;
 }) {
   return (
@@ -280,7 +283,7 @@ function ArticleSidebar({
       <nav className="space-y-1.5" aria-label="Blog article navigation">
         <button
           type="button"
-          onClick={() => onNavigate("/blog")}
+          onClick={() => onNavigate(blogHref())}
           className={`w-full text-left px-3 py-2 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center justify-between border ${
             !activeSlug
               ? "bg-emerald-500 text-white border-emerald-300/40"
@@ -298,7 +301,7 @@ function ArticleSidebar({
             <button
               key={art.slug}
               type="button"
-              onClick={() => onNavigate(`/blog/${art.slug}`)}
+              onClick={() => onNavigate(blogHref(art.slug))}
               className={`w-full text-left px-3 py-2.5 rounded-xl transition cursor-pointer border ${
                 isCurrent
                   ? "bg-slate-800 text-white border-amber-400/50 shadow-sm"
@@ -334,6 +337,7 @@ function ArticleSidebar({
 
 export default function PublicBlogView({
   slug,
+  isSubdomain = false,
   onNavigate,
   onOpenFounderLogin,
   isUnlocked,
@@ -341,6 +345,14 @@ export default function PublicBlogView({
 }: PublicBlogViewProps) {
   const [activeCategory, setActiveCategory] = useState("All");
   const [readProgress, setReadProgress] = useState(0);
+
+  const mainSiteOrigin = isSubdomain ? "https://missedrevenue.org" : "";
+  const homeUrl = isSubdomain ? "https://missedrevenue.org/" : "/";
+  const auditUrl = isSubdomain ? "https://missedrevenue.org/#audit-form" : "/#audit-form";
+  const blogHref = (articleSlug?: string) => {
+    if (isSubdomain) return articleSlug ? `/${articleSlug}` : "/";
+    return articleSlug ? `/blog/${articleSlug}` : "/blog";
+  };
 
   const activeArticle = useMemo(() => {
     if (!slug) return null;
@@ -434,9 +446,8 @@ export default function PublicBlogView({
       {/* Top Navigation Bar matching PublicLandingView */}
       <header className="sticky top-0 z-40 bg-slate-950/90 backdrop-blur-md border-b border-slate-800">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => onNavigate("/")}
+          <a
+            href={homeUrl}
             className="flex items-center gap-2.5 text-left cursor-pointer"
           >
             <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-amber-400 to-emerald-300 flex items-center justify-center text-slate-950 font-black text-sm shrink-0">
@@ -453,25 +464,24 @@ export default function PublicBlogView({
                 Custom AI Solutions & Business Automations
               </p>
             </div>
-          </button>
+          </a>
 
           <div className="flex items-center gap-2 sm:gap-3">
-            <button
-              type="button"
-              onClick={() => onNavigate("/")}
+            <a
+              href={homeUrl}
               className="hidden md:inline-flex text-xs font-medium text-slate-300 hover:text-white px-3 py-1.5 transition-colors cursor-pointer"
             >
               Home
-            </button>
+            </a>
             <button
               type="button"
-              onClick={() => onNavigate("/blog")}
+              onClick={() => onNavigate(blogHref())}
               className="text-xs font-semibold text-amber-300 hover:text-amber-200 px-2.5 py-1.5 transition-colors cursor-pointer"
             >
               Articles
             </button>
             <a
-              href="/#audit-form"
+              href={auditUrl}
               className="text-xs font-semibold bg-emerald-500 hover:bg-emerald-700 text-white border border-emerald-300/30 px-3 py-1.5 rounded-lg transition-all"
             >
               Get AI Audit
@@ -513,7 +523,7 @@ export default function PublicBlogView({
             {activeArticle && (
               <button
                 type="button"
-                onClick={() => onNavigate("/blog")}
+                onClick={() => onNavigate(blogHref())}
                 className="text-xs font-semibold text-emerald-300 hover:text-amber-300 inline-flex items-center gap-1 cursor-pointer self-start sm:self-auto"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
@@ -524,7 +534,7 @@ export default function PublicBlogView({
           <div className="pt-2.5 flex items-center gap-2 overflow-x-auto pb-1">
             <button
               type="button"
-              onClick={() => onNavigate("/blog")}
+              onClick={() => onNavigate(blogHref())}
               className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
                 !activeArticle
                   ? "bg-amber-400 text-slate-950"
@@ -539,7 +549,7 @@ export default function PublicBlogView({
                 <button
                   key={art.slug}
                   type="button"
-                  onClick={() => onNavigate(`/blog/${art.slug}`)}
+                  onClick={() => onNavigate(blogHref(art.slug))}
                   className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition cursor-pointer flex items-center gap-1.5 ${
                     isSelected
                       ? "bg-emerald-500 text-white border border-emerald-300/50"
@@ -562,6 +572,7 @@ export default function PublicBlogView({
             <ArticleSidebar
               activeSlug={activeArticle?.slug}
               articles={BLOG_ARTICLES}
+              blogHref={blogHref}
               onNavigate={onNavigate}
             />
           </aside>
@@ -626,7 +637,7 @@ export default function PublicBlogView({
                   </div>
                   <div className="flex flex-wrap items-center gap-3">
                     <a
-                      href="/#audit-form"
+                      href={auditUrl}
                       className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-sm shadow-lg transition"
                     >
                       <span>Request Free AI Audit</span>
@@ -684,7 +695,7 @@ export default function PublicBlogView({
                   {prevArticle ? (
                     <button
                       type="button"
-                      onClick={() => onNavigate(`/blog/${prevArticle.slug}`)}
+                      onClick={() => onNavigate(blogHref(prevArticle.slug))}
                       className="p-4 rounded-2xl border border-slate-800 bg-slate-900/70 hover:border-amber-400/50 transition cursor-pointer h-full flex flex-col justify-between gap-2 text-left"
                     >
                       <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400 flex items-center gap-1">
@@ -700,7 +711,7 @@ export default function PublicBlogView({
                   {nextArticle && (
                     <button
                       type="button"
-                      onClick={() => onNavigate(`/blog/${nextArticle.slug}`)}
+                      onClick={() => onNavigate(blogHref(nextArticle.slug))}
                       className="p-4 rounded-2xl border border-slate-800 bg-slate-900/70 hover:border-amber-400/50 transition cursor-pointer h-full flex flex-col justify-between gap-2 text-right"
                     >
                       <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400 flex items-center justify-end gap-1">
@@ -748,7 +759,7 @@ export default function PublicBlogView({
                   <button
                     type="button"
                     onClick={() =>
-                      onNavigate(`/blog/${filteredArticles[0].slug}`)
+                      onNavigate(blogHref(filteredArticles[0].slug))
                     }
                     className="w-full text-left overflow-hidden rounded-2xl border border-slate-800 hover:border-amber-400/60 bg-slate-900 transition group cursor-pointer shadow-2xl grid grid-cols-1 md:grid-cols-12"
                   >
@@ -795,7 +806,7 @@ export default function PublicBlogView({
                     <button
                       key={art.slug}
                       type="button"
-                      onClick={() => onNavigate(`/blog/${art.slug}`)}
+                      onClick={() => onNavigate(blogHref(art.slug))}
                       className="text-left h-full overflow-hidden rounded-2xl border border-slate-800 hover:border-amber-400/50 bg-slate-900 transition group cursor-pointer flex flex-col shadow-lg"
                     >
                       <div className="relative aspect-[16/9] overflow-hidden bg-slate-950 w-full">
@@ -848,16 +859,16 @@ export default function PublicBlogView({
             &copy; {new Date().getFullYear()} MissedRevenue.org — Opportunity Engine &amp; AI Lead Recapture.
           </div>
           <div className="flex items-center gap-4">
-            <a className="text-slate-300 hover:text-amber-400" href="/">
+            <a className="text-slate-300 hover:text-amber-400" href={homeUrl}>
               Home
             </a>
-            <a className="text-slate-300 hover:text-amber-400" href="/blog">
+            <a className="text-slate-300 hover:text-amber-400" href={blogHref()}>
               Blog
             </a>
-            <a className="text-slate-300 hover:text-amber-400" href="/privacy">
+            <a className="text-slate-300 hover:text-amber-400" href={`${mainSiteOrigin}/privacy`}>
               Privacy
             </a>
-            <a className="text-slate-300 hover:text-amber-400" href="/terms">
+            <a className="text-slate-300 hover:text-amber-400" href={`${mainSiteOrigin}/terms`}>
               Terms
             </a>
           </div>
