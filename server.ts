@@ -6730,12 +6730,15 @@ export default {
       if (env.ASSETS) {
         try {
           const assetRes = await env.ASSETS.fetch(request);
-          if (assetRes.status !== 404) {
+          const isHtmlAsset = (assetRes.headers.get("content-type") || "").includes("text/html");
+          if (assetRes.status !== 404 && !isHtmlAsset) {
             return assetRes;
           }
-          // Single-page application fallback to /index.html
-          const indexUrl = new URL("/index.html", request.url);
-          const htmlRes = await env.ASSETS.fetch(new Request(indexUrl.toString(), request));
+          // Single-page application fallback or HTML response — reuse for OG injection
+          const htmlRes =
+            assetRes.status !== 404
+              ? assetRes
+              : await env.ASSETS.fetch(new Request(new URL("/index.html", request.url).toString(), request));
 
           // Inject per-article Open Graph & Twitter Card tags for social link-preview crawlers
           const isBlogHost = url.hostname.toLowerCase().startsWith("blog.");
