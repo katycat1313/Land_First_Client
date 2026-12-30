@@ -6735,7 +6735,83 @@ export default {
           }
           // Single-page application fallback to /index.html
           const indexUrl = new URL("/index.html", request.url);
-          return await env.ASSETS.fetch(new Request(indexUrl.toString(), request));
+          const htmlRes = await env.ASSETS.fetch(new Request(indexUrl.toString(), request));
+
+          // Inject per-article Open Graph & Twitter Card tags for social link-preview crawlers
+          const isBlogHost = url.hostname.toLowerCase().startsWith("blog.");
+          const cleanPath = url.pathname.replace(/^\/+|\/+$/g, "");
+          const maybeSlug = cleanPath.startsWith("blog/")
+            ? cleanPath.slice("blog/".length).split("/")[0]
+            : isBlogHost && cleanPath && cleanPath !== "blog"
+            ? cleanPath.split("/")[0]
+            : "";
+
+          const BLOG_OG_MAP: Record<string, { title: string; desc: string; img: string }> = {
+            "find-the-real-bottleneck-in-your-business": {
+              title: "Why Your Business Doesn't Have a Traffic Problem (And How to Find the Real Leak)",
+              desc: "Most small businesses blame low sales on not enough leads. Trace your funnel step by step and find the exact leak costing you money.",
+              img: "https://blog.missedrevenue.org/blog/bottlenecks.jpg",
+            },
+            "why-copy-paste-marketing-fixes-backfire": {
+              title: "Why Copy-Paste Marketing Backfires (3 Businesses, 3 Totally Different Fixes)",
+              desc: "Three businesses can all see flat sales and need completely different marketing fixes. Compare real PPC, local SEO, and A/B testing playbooks.",
+              img: "https://blog.missedrevenue.org/blog/tailored-solutions.jpg",
+            },
+            "simple-marketing-automations-that-save-hours": {
+              title: "5 Dumb-Simple Automations You Can Build Before Lunch (And Get Your Afternoons Back)",
+              desc: "You don't need a six-figure CRM to save hours every week. Five quick, practical automation flows any small business can set up in under an hour.",
+              img: "https://blog.missedrevenue.org/blog/quick-automations.jpg",
+            },
+            "marketing-tactics-and-trends-to-watch": {
+              title: "The Internet Got Louder, Clicks Got Rarer: 5 Marketing Shifts You Can't Afford to Sleep On",
+              desc: "With 68% of Google searches ending without a click and AI flooding every feed, here are the 5 marketing tactics actually working right now.",
+              img: "https://blog.missedrevenue.org/blog/marketing-trends.jpg",
+            },
+            "entry-level-digital-marketing-job-gap-data-paper": {
+              title: "The Broken Bottom Rung: Why Entry-Level Marketing Jobs Are Vanishing",
+              desc: "A data-driven analysis of the shrinking entry-level digital marketing market—pulling from LinkedIn, BLS, Indeed, Taligence, and CMI.",
+              img: "https://blog.missedrevenue.org/blog/entry-level-gap.jpg",
+            },
+            "why-employers-ignore-hubspot-google-certifications-cost-comparison": {
+              title: "Why Hiring Managers Yawn at Your Google & HubSpot Badges (And What Gets a Second Look)",
+              desc: "A blunt look at why free badges don't land marketing jobs, a real price comparison against bootcamps and DMI/AMA certs, and proof employers trust.",
+              img: "https://blog.missedrevenue.org/blog/credentials-vs-proof.svg",
+            },
+          };
+
+          const og = maybeSlug ? BLOG_OG_MAP[maybeSlug] : null;
+          if (og || isBlogHost || cleanPath === "blog") {
+            const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+            const pageTitle = og ? `${og.title} | Missed Revenue` : "Missed Revenue Field Notes | Marketing Diagnostics & Automations";
+            const pageDesc = og ? og.desc : "Fact-checked guides on finding leaks, quick automations, zero-click search, and breaking into digital marketing with real proof of work.";
+            const pageImg = og ? og.img : "https://blog.missedrevenue.org/blog/bottlenecks.jpg";
+            const pageUrl = og ? `https://blog.missedrevenue.org/${maybeSlug}` : "https://blog.missedrevenue.org/";
+            const rawHtml = await htmlRes.text();
+            const metaTags = [
+              `<meta property="og:type" content="${og ? "article" : "website"}" />`,
+              `<meta property="og:title" content="${esc(pageTitle)}" />`,
+              `<meta property="og:description" content="${esc(pageDesc)}" />`,
+              `<meta property="og:url" content="${esc(pageUrl)}" />`,
+              `<meta property="og:image" content="${esc(pageImg)}" />`,
+              `<meta name="twitter:card" content="summary_large_image" />`,
+              `<meta name="twitter:title" content="${esc(pageTitle)}" />`,
+              `<meta name="twitter:description" content="${esc(pageDesc)}" />`,
+              `<meta name="twitter:image" content="${esc(pageImg)}" />`,
+              `<meta name="description" content="${esc(pageDesc)}" />`,
+            ].join("\n    ");
+            const injected = rawHtml
+              .replace(/<title>[\s\S]*?<\/title>/i, `<title>${esc(pageTitle)}</title>`)
+              .replace("</head>", `    ${metaTags}\n  </head>`);
+            return new Response(injected, {
+              status: htmlRes.status,
+              headers: {
+                "Content-Type": "text/html; charset=utf-8",
+                "Cache-Control": "public, max-age=300",
+              },
+            });
+          }
+
+          return htmlRes;
         } catch (e) {
           console.error("[WORKER-ASSETS] Error fetching asset:", e);
         }

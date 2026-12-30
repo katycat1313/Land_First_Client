@@ -13,9 +13,13 @@ import {
   ExternalLink,
   Layers,
   Lock,
+  Mail,
+  Share2,
   ShieldCheck,
   Sparkles,
   Unlock,
+  Check,
+  Copy,
 } from "lucide-react";
 
 interface PublicBlogViewProps {
@@ -263,6 +267,154 @@ function ArticleMarkdown({ content }: { content: string }) {
   return <div>{nodes}</div>;
 }
 
+function ShareBar({
+  article,
+  shareUrl,
+  mediaUrl,
+  compact = false,
+}: {
+  article: BlogArticle;
+  shareUrl: string;
+  mediaUrl: string;
+  compact?: boolean;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  const encUrl = encodeURIComponent(shareUrl);
+  const encTitle = encodeURIComponent(article.title);
+  const encDesc = encodeURIComponent(article.metaDescription);
+  const encMedia = encodeURIComponent(mediaUrl);
+
+  const links = [
+    {
+      name: "LinkedIn",
+      href: `https://www.linkedin.com/sharing/share-offsite/?url=${encUrl}`,
+      cls: "hover:border-sky-400/60 hover:text-sky-300",
+      icon: (
+        <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.88 8.56a1.68 1.68 0 0 0 1.68-1.68c0-.93-.75-1.69-1.68-1.69a1.69 1.69 0 0 0-1.69 1.69c0 .93.76 1.68 1.69 1.68m1.39 9.94v-8.37H5.5v8.37h2.77z" />
+        </svg>
+      ),
+    },
+    {
+      name: "X",
+      href: `https://twitter.com/intent/tweet?text=${encTitle}&url=${encUrl}`,
+      cls: "hover:border-slate-300/60 hover:text-white",
+      icon: (
+        <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+        </svg>
+      ),
+    },
+    {
+      name: "Facebook",
+      href: `https://www.facebook.com/sharer/sharer.php?u=${encUrl}`,
+      cls: "hover:border-blue-400/60 hover:text-blue-300",
+      icon: (
+        <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M22 12c0-5.52-4.48-10-10-10S2 6.48 2 12c0 4.84 3.44 8.87 8 9.8V15H8v-3h2V9.5C10 7.57 11.57 6 13.5 6H16v3h-2c-.55 0-1 .45-1 1v2h3v3h-3v6.95c5.05-.5 9-4.76 9-9.95z" />
+        </svg>
+      ),
+    },
+    {
+      name: "Pinterest",
+      href: `https://pinterest.com/pin/create/button/?url=${encUrl}&media=${encMedia}&description=${encTitle}%20%E2%80%94%20${encDesc}`,
+      cls: "hover:border-rose-400/60 hover:text-rose-300",
+      icon: (
+        <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 2C6.48 2 2 6.48 2 12c0 4.24 2.65 7.86 6.39 9.29-.09-.78-.17-1.98.04-2.83.18-.77 1.18-5.01 1.18-5.01s-.3-.6-.3-1.49c0-1.4.81-2.44 1.82-2.44.86 0 1.27.64 1.27 1.41 0 .86-.55 2.15-.83 3.34-.24 1 .5 1.81 1.48 1.81 1.78 0 3.14-1.88 3.14-4.59 0-2.4-1.72-4.08-4.18-4.08-2.85 0-4.52 2.14-4.52 4.35 0 .86.33 1.78.75 2.28.08.1.09.19.07.29-.08.31-.25 1-.28 1.14-.04.19-.14.23-.33.14-1.25-.58-2.03-2.41-2.03-3.88 0-3.16 2.3-6.06 6.62-6.06 3.48 0 6.18 2.48 6.18 5.79 0 3.45-2.18 6.23-5.2 6.23-1.02 0-1.97-.53-2.3-1.15l-.63 2.38c-.23.87-.84 1.96-1.25 2.62.94.29 1.94.45 2.98.45 5.52 0 10-4.48 10-10S17.52 2 12 2z" />
+        </svg>
+      ),
+    },
+    {
+      name: "Email",
+      href: `mailto:?subject=${encTitle}&body=${encDesc}%0A%0ARead%20it%20here%3A%20${encUrl}`,
+      cls: "hover:border-amber-400/60 hover:text-amber-300",
+      icon: <Mail className="w-3.5 h-3.5" />,
+    },
+  ];
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = shareUrl;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleNativeShare = async () => {
+    if (typeof navigator !== "undefined" && (navigator as any).share) {
+      try {
+        await (navigator as any).share({
+          title: article.title,
+          text: article.metaDescription,
+          url: shareUrl,
+        });
+      } catch {
+        // User canceled share sheet
+      }
+    }
+  };
+
+  return (
+    <div
+      className={`flex flex-wrap items-center gap-2 ${
+        compact ? "pt-3 border-t border-slate-800/80" : "p-4 rounded-2xl border border-slate-800 bg-slate-900/70"
+      }`}
+    >
+      <span className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-slate-400 mr-1">
+        <Share2 className="w-3.5 h-3.5 text-amber-400" />
+        {compact ? "Share:" : "Share this article:"}
+      </span>
+
+      {links.map((item) => (
+        <a
+          key={item.name}
+          href={item.href}
+          target={item.name === "Email" ? undefined : "_blank"}
+          rel={item.name === "Email" ? undefined : "noopener noreferrer"}
+          aria-label={`Share on ${item.name}`}
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 text-xs font-medium transition ${item.cls}`}
+        >
+          {item.icon}
+          <span className="hidden sm:inline">{item.name}</span>
+        </a>
+      ))}
+
+      <button
+        type="button"
+        onClick={handleCopy}
+        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer ${
+          copied
+            ? "bg-emerald-500/20 border-emerald-400/60 text-emerald-300"
+            : "bg-slate-950 border-slate-800 text-slate-200 hover:border-emerald-400/60 hover:text-emerald-300"
+        }`}
+      >
+        {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+        <span>{copied ? "Copied!" : "Copy link"}</span>
+      </button>
+
+      {typeof navigator !== "undefined" && Boolean((navigator as any).share) && (
+        <button
+          type="button"
+          onClick={handleNativeShare}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-400/15 border border-amber-400/40 text-amber-300 hover:bg-amber-400/25 text-xs font-semibold transition cursor-pointer sm:hidden"
+        >
+          <Share2 className="w-3.5 h-3.5" />
+          <span>More</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
 function ArticleSidebar({
   activeSlug,
   articles,
@@ -378,20 +530,38 @@ export default function PublicBlogView({
     const defaultDesc =
       "Practical, fact-checked articles on finding business bottlenecks, building quick automations, zero-click search, and breaking into digital marketing with real proof of work.";
 
-    document.title = activeArticle
+    const setMeta = (selector: string, attr: string, key: string, value: string) => {
+      let tag = document.querySelector(selector);
+      if (!tag) {
+        tag = document.createElement("meta");
+        tag.setAttribute(attr, key);
+        document.head.appendChild(tag);
+      }
+      tag.setAttribute("content", value);
+    };
+
+    const pageTitle = activeArticle
       ? `${activeArticle.title} | Missed Revenue`
       : defaultTitle;
+    const pageDesc = activeArticle ? activeArticle.metaDescription : defaultDesc;
+    const pageUrl = activeArticle
+      ? `https://blog.missedrevenue.org/${activeArticle.slug}`
+      : "https://blog.missedrevenue.org/";
+    const pageImg = activeArticle
+      ? `https://blog.missedrevenue.org${activeArticle.heroImage}`
+      : "https://blog.missedrevenue.org/blog/bottlenecks.jpg";
 
-    let metaTag = document.querySelector('meta[name="description"]');
-    if (!metaTag) {
-      metaTag = document.createElement("meta");
-      metaTag.setAttribute("name", "description");
-      document.head.appendChild(metaTag);
-    }
-    metaTag.setAttribute(
-      "content",
-      activeArticle ? activeArticle.metaDescription : defaultDesc
-    );
+    document.title = pageTitle;
+    setMeta('meta[name="description"]', "name", "description", pageDesc);
+    setMeta('meta[property="og:type"]', "property", "og:type", activeArticle ? "article" : "website");
+    setMeta('meta[property="og:title"]', "property", "og:title", pageTitle);
+    setMeta('meta[property="og:description"]', "property", "og:description", pageDesc);
+    setMeta('meta[property="og:url"]', "property", "og:url", pageUrl);
+    setMeta('meta[property="og:image"]', "property", "og:image", pageImg);
+    setMeta('meta[name="twitter:card"]', "name", "twitter:card", "summary_large_image");
+    setMeta('meta[name="twitter:title"]', "name", "twitter:title", pageTitle);
+    setMeta('meta[name="twitter:description"]', "name", "twitter:description", pageDesc);
+    setMeta('meta[name="twitter:image"]', "name", "twitter:image", pageImg);
 
     window.scrollTo({ top: 0, behavior: "smooth" });
   }, [activeArticle]);
@@ -611,6 +781,12 @@ export default function PublicBlogView({
                     <p className="text-sm sm:text-base text-slate-300 leading-relaxed max-w-3xl">
                       {activeArticle.metaDescription}
                     </p>
+                    <ShareBar
+                      article={activeArticle}
+                      shareUrl={`https://blog.missedrevenue.org/${activeArticle.slug}`}
+                      mediaUrl={`https://blog.missedrevenue.org${activeArticle.heroImage}`}
+                      compact
+                    />
                   </div>
                 </div>
 
@@ -620,6 +796,12 @@ export default function PublicBlogView({
                     <ArticleMarkdown content={activeArticle.bodyMarkdown} />
                   </div>
                 </div>
+
+                <ShareBar
+                  article={activeArticle}
+                  shareUrl={`https://blog.missedrevenue.org/${activeArticle.slug}`}
+                  mediaUrl={`https://blog.missedrevenue.org${activeArticle.heroImage}`}
+                />
 
                 {/* Dual Conversion CTA */}
                 <div className="rounded-2xl border border-amber-400/35 bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950 p-6 sm:p-8 space-y-5 shadow-xl">
