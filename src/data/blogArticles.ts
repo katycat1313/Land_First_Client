@@ -228,7 +228,7 @@ export const BLOG_ARTICLES: BlogArticle[] = [
     "metaDescription": "A blunt look at why free HubSpot and Google badges don't land marketing jobs, a real price comparison against bootcamps and DMI/AMA certs, and what proof employers actually trust.",
     "readingTime": "7 min read",
     "publishedDate": "2026-12-30",
-    "heroImage": "/blog/credentials-vs-proof.svg",
+    "heroImage": "/blog/credentials-vs-proof.jpg",
     "ctaTitle": "Want proof of work instead of another quiz?",
     "ctaDesc": "Try a free 3-minute graded simulation on Krechet Academy—or ask MissedRevenue.org for a practical bottleneck audit tailored to your business.",
     "simLabel": "Judge Krechet Sims Free",

@@ -6775,7 +6775,7 @@ export default {
             "why-employers-ignore-hubspot-google-certifications-cost-comparison": {
               title: "Why Hiring Managers Yawn at Your Google & HubSpot Badges (And What Gets a Second Look)",
               desc: "A blunt look at why free badges don't land marketing jobs, a real price comparison against bootcamps and DMI/AMA certs, and proof employers trust.",
-              img: "https://blog.missedrevenue.org/blog/credentials-vs-proof.svg",
+              img: "https://blog.missedrevenue.org/blog/credentials-vs-proof.jpg",
             },
           };
 
