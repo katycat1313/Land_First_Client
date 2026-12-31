@@ -11,6 +11,7 @@
     "start": "node dist/server.js",
     "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
     "test": "tsx --test tests/suite.test.ts",
+    "test:fast": "tsx --test tests/giveawayBlueprints.test.ts tests/handoff.test.ts",
     "test:diagnose": "tsx scratch/diagnose-pipeline.ts",
     "lint": "tsc --noEmit"
   },
