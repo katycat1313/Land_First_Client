@@ -17,6 +17,7 @@ import { initAuth, googleSignIn, logout as googleLogout } from "./lib/firebaseAu
 import { User } from "firebase/auth";
 import PublicLandingView from "./components/PublicLandingView";
 import PublicLegalView from "./components/PublicLegalView";
+import PublicBlogView from "./components/PublicBlogView";
 import { SocialPostingCalendar } from "./components/SocialPostingCalendar";
 
 type LocalProspectSignal = {
@@ -73,6 +74,26 @@ const FREE_OSM_PROSPECT_CATEGORIES = [
 
 export default function App() {
   const [appMode, setAppMode] = useState<'public' | 'dashboard'>('public');
+  const [publicPath, setPublicPath] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.pathname : '/'
+  );
+
+  useEffect(() => {
+    const onPopState = () => {
+      if (typeof window !== 'undefined') {
+        setPublicPath(window.location.pathname);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const navigatePublic = (path: string) => {
+    if (typeof window !== 'undefined') {
+      window.history.pushState({}, '', path);
+      setPublicPath(path);
+    }
+  };
   const [opportunities, setOpportunities] = useState<Opportunity[]>([]);
   const [stats, setStats] = useState<Stats>({
     totalDiscovered: 0,
@@ -1219,8 +1240,32 @@ export default function App() {
   };
 
   if (appMode === "public") {
-    if (window.location.pathname === "/privacy") return <PublicLegalView page="privacy" />;
-    if (window.location.pathname === "/terms") return <PublicLegalView page="terms" />;
+    const isBlogSubdomain =
+      typeof window !== "undefined" &&
+      window.location.hostname.toLowerCase().startsWith("blog.");
+    if (publicPath === "/privacy") return <PublicLegalView page="privacy" />;
+    if (publicPath === "/terms") return <PublicLegalView page="terms" />;
+    if (isBlogSubdomain || publicPath === "/blog" || publicPath.startsWith("/blog/")) {
+      let slug: string | null = null;
+      if (publicPath.startsWith("/blog/")) {
+        slug = publicPath.slice("/blog/".length).split("/")[0] || null;
+      } else if (isBlogSubdomain && publicPath !== "/" && publicPath !== "/blog") {
+        slug = publicPath.replace(/^\/+/, "").split("/")[0] || null;
+      }
+      return (
+        <PublicBlogView
+          slug={slug}
+          isSubdomain={isBlogSubdomain}
+          onNavigate={navigatePublic}
+          onOpenFounderLogin={() => {
+            setAppMode("dashboard");
+          }}
+          isUnlocked={!isAppLocked}
+          onSwitchToDashboard={() => setAppMode("dashboard")}
+        />
+      );
+    }
+
     return (
       <PublicLandingView
         onOpenFounderLogin={() => {

@@ -159,6 +159,12 @@ export default function PublicLandingView({
               AI Services
             </a>
             <a 
+              href="/blog" 
+              className="inline-flex text-xs font-semibold text-amber-300 hover:text-amber-200 px-2.5 py-1.5 transition-colors"
+            >
+              Blog
+            </a>
+            <a 
               href="#audit-form" 
               className="text-xs font-medium bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-3 py-1.5 rounded-lg transition-all"
             >
@@ -726,6 +732,7 @@ export default function PublicLandingView({
             &copy; {new Date().getFullYear()} MissedRevenue.org — Opportunity Engine & AI Lead Recapture.
           </div>
           <div className="flex items-center gap-4">
+            <a className="text-slate-400 hover:text-amber-400" href="/blog">Blog</a>
             <a className="text-slate-400 hover:text-amber-400" href="/privacy">Privacy</a>
             <a className="text-slate-400 hover:text-amber-400" href="/terms">Terms</a>
             <button

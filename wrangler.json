@@ -19,7 +19,17 @@
     "run_worker_first": [
       "/api/*",
       "/ws/*",
-      "/auth/*"
+      "/auth/*",
+      "/blog",
+      "/blog/*",
+      "!/blog/*.jpg",
+      "!/blog/*.svg",
+      "/find-the-real-bottleneck-in-your-business",
+      "/why-copy-paste-marketing-fixes-backfire",
+      "/simple-marketing-automations-that-save-hours",
+      "/marketing-tactics-and-trends-to-watch",
+      "/entry-level-digital-marketing-job-gap-data-paper",
+      "/why-employers-ignore-hubspot-google-certifications-cost-comparison"
     ]
   },
   "workers_dev": true,
