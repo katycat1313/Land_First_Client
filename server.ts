@@ -6788,9 +6788,12 @@ export default {
             const pageTitle = og ? `${og.title} | Missed Revenue` : "Missed Revenue Field Notes | Marketing Diagnostics & Automations";
             const pageDesc = og ? og.desc : "Fact-checked guides on finding leaks, quick automations, zero-click search, and breaking into digital marketing with real proof of work.";
             const pageImg = og ? og.img : "https://blog.missedrevenue.org/blog/bottlenecks.jpg";
-            const pageUrl = og ? `https://blog.missedrevenue.org/${maybeSlug}` : "https://blog.missedrevenue.org/";
+            const pageUrl = isBlogHost
+              ? (og ? `https://blog.missedrevenue.org/${maybeSlug}` : "https://blog.missedrevenue.org/")
+              : (og ? `https://missedrevenue.org/blog/${maybeSlug}` : "https://missedrevenue.org/blog");
             const rawHtml = await htmlRes.text();
             const metaTags = [
+              `<link rel="canonical" href="${esc(pageUrl)}" />`,
               `<meta property="og:type" content="${og ? "article" : "website"}" />`,
               `<meta property="og:title" content="${esc(pageTitle)}" />`,
               `<meta property="og:description" content="${esc(pageDesc)}" />`,

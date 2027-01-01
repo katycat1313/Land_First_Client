@@ -544,14 +544,21 @@ export default function PublicBlogView({
       ? `${activeArticle.title} | Missed Revenue`
       : defaultTitle;
     const pageDesc = activeArticle ? activeArticle.metaDescription : defaultDesc;
-    const pageUrl = activeArticle
-      ? `https://blog.missedrevenue.org/${activeArticle.slug}`
-      : "https://blog.missedrevenue.org/";
+    const pageUrl = isSubdomain
+      ? (activeArticle ? `https://blog.missedrevenue.org/${activeArticle.slug}` : "https://blog.missedrevenue.org/")
+      : (activeArticle ? `https://missedrevenue.org/blog/${activeArticle.slug}` : "https://missedrevenue.org/blog");
     const pageImg = activeArticle
       ? `https://blog.missedrevenue.org${activeArticle.heroImage}`
       : "https://blog.missedrevenue.org/blog/bottlenecks.jpg";
 
     document.title = pageTitle;
+    let canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (!canonical) {
+      canonical = document.createElement("link");
+      canonical.rel = "canonical";
+      document.head.appendChild(canonical);
+    }
+    canonical.href = pageUrl;
     setMeta('meta[name="description"]', "name", "description", pageDesc);
     setMeta('meta[property="og:type"]', "property", "og:type", activeArticle ? "article" : "website");
     setMeta('meta[property="og:title"]', "property", "og:title", pageTitle);
@@ -564,7 +571,7 @@ export default function PublicBlogView({
     setMeta('meta[name="twitter:image"]', "name", "twitter:image", pageImg);
 
     window.scrollTo({ top: 0, behavior: "smooth" });
-  }, [activeArticle]);
+  }, [activeArticle, isSubdomain]);
 
   useEffect(() => {
     if (!activeArticle) {

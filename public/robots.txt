@@ -1,0 +1,6 @@
+User-agent: *
+Disallow: /api/
+Disallow: /auth/
+Disallow: /ws/
+
+Sitemap: https://missedrevenue.org/sitemap.xml
